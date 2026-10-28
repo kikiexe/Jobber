@@ -23,11 +23,12 @@ type JobDetails struct {
 
 type Service struct {
 	client *genai.Client
-	model  string
+	models []string
 }
 
 // NewService creates a new Gemini service wrapper client.
-func NewService(ctx context.Context, apiKey string, model string) (*Service, error) {
+// configuredModel can be a single model or a comma-separated list of candidate models.
+func NewService(ctx context.Context, apiKey string, configuredModel string) (*Service, error) {
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey:  apiKey,
 		Backend: genai.BackendGeminiAPI,
@@ -36,13 +37,39 @@ func NewService(ctx context.Context, apiKey string, model string) (*Service, err
 		return nil, fmt.Errorf("failed to create gemini client: %w", err)
 	}
 
-	if model == "" {
-		model = "gemini-3.5-flash-lite"
+	defaultModels := []string{
+		"gemini-2.5-flash",
+		"gemini-3.5-flash",
+		"gemini-3.5-flash-lite",
+		"gemini-3.1-flash-lite",
+	}
+
+	var models []string
+	if strings.TrimSpace(configuredModel) != "" {
+		for _, m := range strings.Split(configuredModel, ",") {
+			trimmed := strings.TrimSpace(m)
+			if trimmed != "" {
+				models = append(models, trimmed)
+			}
+		}
+	}
+
+	for _, dm := range defaultModels {
+		exists := false
+		for _, m := range models {
+			if strings.EqualFold(m, dm) {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			models = append(models, dm)
+		}
 	}
 
 	return &Service{
 		client: client,
-		model:  model,
+		models: models,
 	}, nil
 }
 
@@ -111,31 +138,41 @@ Ketentuan Tambahan:
 	var resp *genai.GenerateContentResponse
 	var lastErr error
 
-	maxAttempts := 3
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		resp, lastErr = s.client.Models.GenerateContent(
-			ctx,
-			s.model,
-			[]*genai.Content{{Parts: parts}},
-			config,
-		)
+	for _, modelName := range s.models {
+		maxAttempts := 2
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			resp, lastErr = s.client.Models.GenerateContent(
+				ctx,
+				modelName,
+				[]*genai.Content{{Parts: parts}},
+				config,
+			)
+			if lastErr == nil {
+				fmt.Printf("Successfully analyzed job details using model: %s\n", modelName)
+				break
+			}
+
+			fmt.Printf("Model %s failed (attempt %d/%d): %v\n", modelName, attempt, maxAttempts, lastErr)
+
+			if attempt < maxAttempts {
+				delay := time.Duration(math.Pow(2, float64(attempt))) * time.Second
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(delay):
+				}
+			}
+		}
+
 		if lastErr == nil {
 			break
 		}
 
-		if attempt < maxAttempts {
-			delay := time.Duration(math.Pow(2, float64(attempt))) * time.Second
-			fmt.Printf("API request failed (attempt %d/%d). Retrying in %v: %v\n", attempt, maxAttempts, delay, lastErr)
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(delay):
-			}
-		}
+		fmt.Printf("Switching from model %s to next available fallback model due to error.\n", modelName)
 	}
 
 	if lastErr != nil {
-		return nil, fmt.Errorf("failed to generate content after %d attempts: %w", maxAttempts, lastErr)
+		return nil, fmt.Errorf("failed to generate content across all candidate models (%s): %w", strings.Join(s.models, ", "), lastErr)
 	}
 
 	var details JobDetails
