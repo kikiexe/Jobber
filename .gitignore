@@ -1,5 +1,7 @@
 .env
 history.json
+digest_state.json
+digest_state.json.tmp
 jobber
 *.test
 *.log

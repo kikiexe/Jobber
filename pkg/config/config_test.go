@@ -78,6 +78,111 @@ ALLOWED_TELEGRAM_USERNAME=test_user
 	if cfg.AllowedTelegramUsername != "test_user" {
 		t.Errorf("expected AllowedTelegramUsername test_user, got %s", cfg.AllowedTelegramUsername)
 	}
+
+	// Verify default values for new fields
+	if cfg.OwnerChatID != 0 {
+		t.Errorf("expected default OwnerChatID 0, got %d", cfg.OwnerChatID)
+	}
+	if cfg.DigestHour != 8 {
+		t.Errorf("expected default DigestHour 8, got %d", cfg.DigestHour)
+	}
+	if cfg.DigestMinute != 0 {
+		t.Errorf("expected default DigestMinute 0, got %d", cfg.DigestMinute)
+	}
+	if cfg.ScanIntervalHours != 6 {
+		t.Errorf("expected default ScanIntervalHours 6, got %d", cfg.ScanIntervalHours)
+	}
+	if cfg.MaxPostsPerScan != 8 {
+		t.Errorf("expected default MaxPostsPerScan 8, got %d", cfg.MaxPostsPerScan)
+	}
+	if len(cfg.TelegramJobChannels) == 0 {
+		t.Errorf("expected non-empty default TelegramJobChannels")
+	}
+	if len(cfg.SearchQueries) == 0 {
+		t.Errorf("expected non-empty default SearchQueries")
+	}
+}
+
+func TestLoadConfig_OptionalFields(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "jobber_test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	envFile := filepath.Join(tempDir, ".env")
+	content := `
+TELEGRAM_BOT_TOKEN=test_bot_token
+GEMINI_API_KEY=test_api_key
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=user@example.com
+SMTP_PASS=password123
+DEV_CV_PATH=cv-dev.pdf
+DEV_CV_SUMMARY_PATH=cv-dev.md
+FNB_CV_PATH=cv-fnb.pdf
+FNB_CV_SUMMARY_PATH=cv-fnb.md
+ALLOWED_TELEGRAM_USERNAME=test_user
+TELEGRAM_CHAT_ID=123456789
+TG_JOB_CHANNELS=@chan1,chan2
+JOB_SEARCH_QUERIES=query1|query2
+SERPER_API_KEY=serper_test_key
+DIGEST_HOUR=9
+DIGEST_MINUTE=30
+SCAN_INTERVAL_HOURS=4
+MAX_POSTS_PER_SCAN=15
+`
+	if err := os.WriteFile(envFile, []byte(content), 0600); err != nil {
+		t.Fatalf("failed to write test env: %v", err)
+	}
+
+	cfg, err := LoadConfig(envFile)
+	if err != nil {
+		t.Fatalf("unexpected error loading config: %v", err)
+	}
+
+	if cfg.OwnerChatID != 123456789 {
+		t.Errorf("expected OwnerChatID 123456789, got %d", cfg.OwnerChatID)
+	}
+	if len(cfg.TelegramJobChannels) != 2 || cfg.TelegramJobChannels[0] != "chan1" || cfg.TelegramJobChannels[1] != "chan2" {
+		t.Errorf("unexpected TelegramJobChannels: %v", cfg.TelegramJobChannels)
+	}
+	if len(cfg.SearchQueries) != 2 || cfg.SearchQueries[0] != "query1" || cfg.SearchQueries[1] != "query2" {
+		t.Errorf("unexpected SearchQueries: %v", cfg.SearchQueries)
+	}
+	if cfg.SerperAPIKey != "serper_test_key" {
+		t.Errorf("expected SerperAPIKey serper_test_key, got %s", cfg.SerperAPIKey)
+	}
+	if cfg.DigestHour != 9 {
+		t.Errorf("expected DigestHour 9, got %d", cfg.DigestHour)
+	}
+	if cfg.DigestMinute != 30 {
+		t.Errorf("expected DigestMinute 30, got %d", cfg.DigestMinute)
+	}
+	if cfg.ScanIntervalHours != 4 {
+		t.Errorf("expected ScanIntervalHours 4, got %d", cfg.ScanIntervalHours)
+	}
+	if cfg.MaxPostsPerScan != 15 {
+		t.Errorf("expected MaxPostsPerScan 15, got %d", cfg.MaxPostsPerScan)
+	}
+}
+
+func TestResolveCVAssets(t *testing.T) {
+	cfg := &Config{
+		DevCVPath:        "path/to/dev.pdf",
+		DevPortfolioPath: "path/to/portfolio.pdf",
+		FnBCVPath:        "path/to/fnb.pdf",
+	}
+
+	labelDev, cvDev, attachDev := cfg.ResolveCVAssets("DEV")
+	if labelDev != "Software / Fullstack Developer" || cvDev != "path/to/dev.pdf" || len(attachDev) != 2 {
+		t.Errorf("unexpected DEV resolve: label=%s cv=%s attach=%v", labelDev, cvDev, attachDev)
+	}
+
+	labelFnb, cvFnb, attachFnb := cfg.ResolveCVAssets("FNB")
+	if labelFnb != "Barista / Food & Beverage" || cvFnb != "path/to/fnb.pdf" || len(attachFnb) != 1 {
+		t.Errorf("unexpected FNB resolve: label=%s cv=%s attach=%v", labelFnb, cvFnb, attachFnb)
+	}
 }
 
 func TestLoadConfig_MissingKeys(t *testing.T) {
