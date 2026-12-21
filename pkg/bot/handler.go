@@ -1,10 +1,13 @@
 package bot
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -74,7 +77,7 @@ func (h *Handler) RegisterCommands() {
 	cmdCfg := tgbotapi.NewSetMyCommands(
 		tgbotapi.BotCommand{Command: "start", Description: "Panduan dan status bot"},
 		tgbotapi.BotCommand{Command: "scan", Description: "Pindai lowongan kerja terbaru sekarang"},
-		tgbotapi.BotCommand{Command: "digest", Description: "Lihat daftar antrean lowongan saat ini"},
+		tgbotapi.BotCommand{Command: "digest", Description: "Buka ringkasan dan dashboard lowongan"},
 		tgbotapi.BotCommand{Command: "dismiss", Description: "Bersihkan daftar antrean lowongan"},
 		tgbotapi.BotCommand{Command: "edit", Description: "Sunting email, subjek, atau draf lamaran"},
 		tgbotapi.BotCommand{Command: "clear", Description: "Hapus sesi draf lamaran aktif"},
@@ -82,6 +85,33 @@ func (h *Handler) RegisterCommands() {
 	if _, err := h.bot.Request(cmdCfg); err != nil {
 		log.Printf("Bot: Warning failed to register command menu: %v", err)
 	}
+
+	h.SetChatMenuButtonWebApp("https://jobber-bot.duckdns.org")
+}
+
+// SetChatMenuButtonWebApp sets the Telegram persistent menu button to open the Mini App.
+func (h *Handler) SetChatMenuButtonWebApp(webAppURL string) {
+	payload := map[string]interface{}{
+		"menu_button": map[string]interface{}{
+			"type": "web_app",
+			"text": "Dashboard Loker",
+			"web_app": map[string]string{
+				"url": webAppURL,
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/setChatMenuButton", h.bot.Token)
+	resp, err := http.Post(endpoint, "application/json", bytes.NewBuffer(body))
+	if err != nil {
+		log.Printf("Bot: Warning failed to set chat menu button: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+	log.Printf("Bot: Successfully registered WebApp ChatMenuButton -> %s", webAppURL)
 }
 
 // HandleUpdate routes incoming updates from Telegram.
@@ -145,16 +175,23 @@ func (h *Handler) handleMessage(ctx context.Context, msg *tgbotapi.Message) {
 	if msg.IsCommand() {
 		switch msg.Command() {
 		case "start":
+			args := msg.CommandArguments()
+			if strings.HasPrefix(args, "apply_") {
+				h.handleApplyCommand(ctx, chatID, "/apply "+strings.TrimPrefix(args, "apply_"))
+				return
+			}
+
 			reply := `Halo! Selamat datang di Jobber Bot.
 
 Fitur yang tersedia:
 1. Otomatis: Pencarian lowongan kerja aktif setiap hari dengan rekap jam 08:00 WIB.
 2. Manual: Kirimkan foto screenshot iklan lowongan kerja ke chat ini untuk langsung dianalisis.
+3. Mini App: Buka menu "Dashboard Loker" di pojok kiri bawah untuk melihat dan mencari lowongan dengan antarmuka bersih.
 
 Daftar Perintah:
 - /scan : Memulai pemindaian sumber lowongan sekarang secara mandiri
-- /digest : Menampilkan daftar lowongan tersimpan saat ini
-- /apply_<N> : Membuat draf email lamaran untuk lowongan nomor N
+- /digest : Menampilkan ringkasan dan tombol Mini App lowongan
+- /apply_<ID> : Membuat draf email lamaran untuk lowongan tertentu
 - /dismiss : Membersihkan daftar antrean lowongan saat ini
 - /edit <email/subject/body> <nilai_baru> : Mengoreksi draf lamaran
 - /clear : Menghapus sesi transaksi aktif`
@@ -222,26 +259,45 @@ func (h *Handler) handleEditCommand(chatID int64, text string) {
 }
 
 func (h *Handler) handleApplyCommand(ctx context.Context, chatID int64, text string) {
-	var indexStr string
+	var targetStr string
 	if strings.HasPrefix(text, "/apply_") {
-		indexStr = strings.TrimPrefix(text, "/apply_")
+		targetStr = strings.TrimPrefix(text, "/apply_")
 	} else {
-		indexStr = strings.TrimSpace(strings.TrimPrefix(text, "/apply"))
+		targetStr = strings.TrimSpace(strings.TrimPrefix(text, "/apply"))
 	}
-
-	idx, err := strconv.Atoi(indexStr)
-	if err != nil || idx < 1 {
-		h.bot.Send(tgbotapi.NewMessage(chatID, "Nomor lowongan tidak valid. Contoh penggunaan: /apply_1"))
+	targetStr = strings.TrimSpace(targetStr)
+	if targetStr == "" {
+		h.bot.Send(tgbotapi.NewMessage(chatID, "Parameter lowongan tidak valid. Contoh penggunaan: /apply_1 atau klik dari Mini App."))
 		return
 	}
 
 	emailJobs := h.store.GetEmailJobs()
-	if idx > len(emailJobs) {
-		h.bot.Send(tgbotapi.NewMessage(chatID, fmt.Sprintf("Nomor %d tidak ditemukan di antrean email (total tersedia: %d).", idx, len(emailJobs))))
+	var selectedJob digest.QueuedJob
+	var found bool
+
+	// 1. Try numeric index (backward compatibility with chat messages)
+	if idx, err := strconv.Atoi(targetStr); err == nil && idx >= 1 {
+		if idx <= len(emailJobs) {
+			selectedJob = emailJobs[idx-1]
+			found = true
+		} else {
+			h.bot.Send(tgbotapi.NewMessage(chatID, fmt.Sprintf("Nomor %d tidak ditemukan di antrean email (total tersedia: %d).", idx, len(emailJobs))))
+			return
+		}
+	} else {
+		// 2. Try unique Job ID / short hash lookup (guarantees immunity to index shifting)
+		job, ok := h.store.GetJobByID(targetStr)
+		if ok && job.ApplyType == gemini.ApplyTypeEmail {
+			selectedJob = job
+			found = true
+		}
+	}
+
+	if !found {
+		h.bot.Send(tgbotapi.NewMessage(chatID, fmt.Sprintf("Lowongan '%s' tidak ditemukan di antrean email aktif.", targetStr)))
 		return
 	}
 
-	selectedJob := emailJobs[idx-1]
 	statusMsg, _ := h.bot.Send(tgbotapi.NewMessage(chatID, fmt.Sprintf("Menyiapkan draf email lamaran untuk %s di %s...", selectedJob.Position, selectedJob.Company)))
 
 	devSummaryBytes, err := os.ReadFile(h.cfg.DevCVSummaryPath)
@@ -495,9 +551,19 @@ func (h *Handler) runManualScan(ctx context.Context, chatID int64) {
 
 	h.bot.Send(tgbotapi.NewDeleteMessage(chatID, statusMsg.MessageID))
 
-	resText := fmt.Sprintf("Pemindaian selesai.\nTotal postingan dipindai: %d\nPostingan dianalisis AI: %d\nLowongan baru ditambahkan: %d\nSudah pernah dilihat sebelumnya: %d",
-		summary.TotalFetched, summary.InspectedPosts, summary.NewJobsAdded, summary.SkippedSeen)
-	h.bot.Send(tgbotapi.NewMessage(chatID, resText))
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Pemindaian selesai.\nTotal postingan dipindai: %d\nPostingan dianalisis AI: %d\nLamaran email terkirim otomatis: %d\nLowongan baru masuk antrean: %d\nSudah pernah dilihat sebelumnya: %d",
+		summary.TotalFetched, summary.InspectedPosts, summary.AutoApplied, summary.NewJobsAdded, summary.SkippedSeen))
+	if summary.AutoApplyFailed > 0 {
+		sb.WriteString(fmt.Sprintf("\nGagal kirim otomatis (masuk antrean): %d", summary.AutoApplyFailed))
+	}
+	if len(summary.AutoAppliedJobs) > 0 {
+		sb.WriteString("\n\nDaftar email terkirim otomatis:")
+		for i, job := range summary.AutoAppliedJobs {
+			sb.WriteString(fmt.Sprintf("\n%d. %s - %s (%s)", i+1, job.Position, job.Company, job.Email))
+		}
+	}
+	h.bot.Send(tgbotapi.NewMessage(chatID, sb.String()))
 
 	h.showDigest(chatID)
 }
@@ -511,12 +577,33 @@ func (h *Handler) showDigest(chatID int64) {
 		return
 	}
 
-	digestText := digest.FormatDailyDigest(emailJobs, manualJobs)
-	chunks := digest.SplitTelegramMessages(digestText, digest.MaxTelegramMessageRunes)
+	summaryText := fmt.Sprintf("Rekap antrean lowongan kerja aktif saat ini:\n\n* Jalur Email Otomatis: %d lowongan\n* Jalur Portal / Link: %d lowongan\n\nBuka dashboard interaktif untuk mencari, memfilter, dan langsung mengirim lamaran tanpa membanjiri ruang obrolan:", len(emailJobs), len(manualJobs))
 
-	for _, chunk := range chunks {
-		h.bot.Send(tgbotapi.NewMessage(chatID, chunk))
+	msg := tgbotapi.NewMessage(chatID, summaryText)
+
+	type webAppInfo struct {
+		URL string `json:"url"`
 	}
+	type webAppButton struct {
+		Text   string      `json:"text"`
+		WebApp *webAppInfo `json:"web_app,omitempty"`
+	}
+	type webAppMarkup struct {
+		InlineKeyboard [][]webAppButton `json:"inline_keyboard"`
+	}
+
+	msg.ReplyMarkup = webAppMarkup{
+		InlineKeyboard: [][]webAppButton{
+			{
+				{
+					Text:   "Buka Dashboard Lowongan",
+					WebApp: &webAppInfo{URL: "https://jobber-bot.duckdns.org"},
+				},
+			},
+		},
+	}
+
+	h.bot.Send(msg)
 }
 
 func (h *Handler) updateStatus(chatID int64, messageID int, newText string) {

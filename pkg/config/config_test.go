@@ -92,8 +92,11 @@ ALLOWED_TELEGRAM_USERNAME=test_user
 	if cfg.ScanIntervalHours != 6 {
 		t.Errorf("expected default ScanIntervalHours 6, got %d", cfg.ScanIntervalHours)
 	}
-	if cfg.MaxPostsPerScan != 8 {
-		t.Errorf("expected default MaxPostsPerScan 8, got %d", cfg.MaxPostsPerScan)
+	if cfg.MaxPostsPerScan != 15 {
+		t.Errorf("expected default MaxPostsPerScan 15, got %d", cfg.MaxPostsPerScan)
+	}
+	if !cfg.AutoApplyEmail {
+		t.Errorf("expected default AutoApplyEmail true, got false")
 	}
 	if len(cfg.TelegramJobChannels) == 0 {
 		t.Errorf("expected non-empty default TelegramJobChannels")
@@ -131,6 +134,7 @@ DIGEST_HOUR=9
 DIGEST_MINUTE=30
 SCAN_INTERVAL_HOURS=4
 MAX_POSTS_PER_SCAN=15
+AUTO_APPLY_EMAIL=false
 `
 	if err := os.WriteFile(envFile, []byte(content), 0600); err != nil {
 		t.Fatalf("failed to write test env: %v", err)
@@ -164,6 +168,9 @@ MAX_POSTS_PER_SCAN=15
 	}
 	if cfg.MaxPostsPerScan != 15 {
 		t.Errorf("expected MaxPostsPerScan 15, got %d", cfg.MaxPostsPerScan)
+	}
+	if cfg.AutoApplyEmail {
+		t.Errorf("expected AutoApplyEmail false, got true")
 	}
 }
 

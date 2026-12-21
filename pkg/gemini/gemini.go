@@ -358,8 +358,8 @@ func (s *Service) AnalyzeDiscoveredPost(ctx context.Context, captionText string,
 	schema := &genai.Schema{
 		Type: genai.TypeObject,
 		Properties: map[string]*genai.Schema{
-			"is_job_ad":    {Type: genai.TypeBoolean, Description: "True jika konten benar-benar pengumuman lowongan kerja aktif (bukan tips karir, meme, berita, promosi kursus/bootcamp)."},
-			"is_relevant":  {Type: genai.TypeBoolean, Description: "True HANYA jika posisi masuk target (Fullstack/Frontend/Backend/Web/Web3 Developer atau Barista/Kitchen/Crew Cafe) DAN level pengalaman <= 2 tahun (Fresh Grad, Junior, maks 2 tahun, atau tidak mencantumkan minimal tahun). False untuk Senior/Lead/Manager, syarat >= 3 tahun, atau posisi non-target."},
+			"is_job_ad":    {Type: genai.TypeBoolean, Description: "True jika konten benar-benar pengumuman lowongan kerja aktif yang belum melewati batas waktu pendaftaran (bukan tips karir, meme, berita, promosi kursus/bootcamp, atau loker kadaluarsa)."},
+			"is_relevant":  {Type: genai.TypeBoolean, Description: "True HANYA jika posisi masuk target (Fullstack/Frontend/Backend/Web/Web3 Developer atau Barista/Kitchen/Crew Cafe), level pengalaman <= 1 tahun (Fresh Grad, Junior, maks 1 tahun, atau tanpa minimal tahun), DAN berlokasi di Indonesia (semua sistem kerja) ATAU Remote di Singapura/Malaysia. False untuk Mid-Level/Senior/Lead/Manager, syarat > 1 tahun (>= 2 tahun), WFO/Hybrid Singapura/Malaysia, negara lain, atau posisi/stack non-target."},
 			"category":     {Type: genai.TypeString, Enum: []string{"DEV", "FNB"}, Description: "Kategori lowongan: DEV atau FNB."},
 			"apply_type":   {Type: genai.TypeString, Enum: []string{"EMAIL", "LINK", "NONE"}, Description: "EMAIL jika ada alamat email tujuan lamaran. LINK jika pendaftaran via tautan form/portal/QR. NONE jika hanya WhatsApp/tidak jelas."},
 			"company":      {Type: genai.TypeString, Description: "Nama perusahaan atau tempat usaha yang membuka lowongan."},
@@ -371,25 +371,32 @@ func (s *Service) AnalyzeDiscoveredPost(ctx context.Context, captionText string,
 		Required: []string{"is_job_ad", "is_relevant", "category", "apply_type", "company", "position", "destination", "notes"},
 	}
 
+	today := time.Now().Format("2006-01-02")
 	prompt := fmt.Sprintf(`Analisis konten postingan berikut secara cermat:
 
+Tanggal Hari Ini: %s
 Source URL: %s
 Post Content:
 %s
 
 Aturan Ekstraksi:
-1. is_job_ad: Set true hanya jika ini adalah pengumuman lowongan kerja aktif.
-2. is_relevant: Set true HANYA jika memenuhi KEDUA syarat (Bidang Target DAN Batas Pengalaman <= 2 Tahun) berikut:
-   A. Bidang Target:
-      - Target DEV (Utama): Fullstack Developer, Frontend Developer, Backend Developer, Web Developer, Software Engineer (fokus Web/Backend/Fullstack), atau Web3 / Blockchain / Smart Contract Developer (React, Next.js, Laravel, PHP, Node.js, Python/FastAPI, Golang, Solidity).
+1. is_job_ad: Set true hanya jika ini adalah pengumuman lowongan kerja aktif. WAJIB set false jika tanggal deadline/penutupan lamaran yang tertulis di teks atau poster sudah lewat dari Tanggal Hari Ini.
+2. is_relevant: Set true HANYA jika memenuhi KETIGA syarat (Bidang & Stack Target, Batas Pengalaman <= 1 Tahun, DAN Wilayah Indonesia) berikut:
+   A. Bidang Target & Stack Keahlian:
+      - Target DEV (Utama): Fullstack Developer, Frontend Developer, Backend Developer, Web Developer, Software Engineer (fokus Web/Backend/Fullstack), atau Web3 / Blockchain / Smart Contract Developer dengan stack: PHP/Laravel, TypeScript/JavaScript, Svelte, React, Next.js, Node.js, Python/FastAPI, Golang, Solidity/Foundry.
       - Target FNB (Opsional): Barista, Kitchen Staff / Cook Helper, atau Crew Cafe / Kedai Kopi.
       - WAJIB set is_relevant = false untuk posisi di luar daftar tersebut: DevOps/SRE/Cloud/Infra/SysAdmin, AI/ML Engineer, Data Scientist/Analyst/Engineer, Product/Project Manager, Business Analyst, Mobile Developer murni (Android/iOS/Flutter), QA/Tester, UI/UX Designer, IT Support, serta Marketing/Sales (termasuk posisi campuran seperti Web Development & Marketing).
-   B. Batas Senioritas & Tahun Pengalaman (Pelamar berpengalaman 1 tahun):
-      - TERIMA jika lowongan untuk Fresh Graduate, Entry Level, Junior, Associate, Intern, syarat pengalaman maksimal 2 tahun (contoh: min 1 tahun, 1-2 tahun, min 2 tahun), ATAU tidak mencantumkan syarat minimal tahun pengalaman sama sekali (selama bukan level Senior/Lead).
-      - WAJIB TOLAK (set is_relevant = false) jika nama posisi mengandung level Senior, Sr., Tech Lead, Team Lead, Principal, Staff Engineer, Architect, Head, VP, atau Manager.
-      - WAJIB TOLAK (set is_relevant = false) jika kualifikasi mewajibkan pengalaman minimal 3 tahun ke atas (contoh: min. 3 tahun, 3-5 tahun, 3+ tahun, 4+ tahun, 5+ tahun).
-   C. Pengumuman Multi-Posisi:
-      - Jika satu pengumuman membuka beberapa posisi sekaligus, ekstrak HANYA posisi yang lolos syarat A DAN B pada field position. Jika tidak ada satu pun yang memenuhi keduanya, set is_relevant = false.
+      - WAJIB set is_relevant = false jika lowongan mensyaratkan bahasa/framework di luar keahlian pelamar seperti: C#, .NET, ASP.NET, Blazor, Java, Spring Boot, Ruby on Rails, SAP/ABAP, Salesforce, Odoo, C++, Swift, Objective-C, Delphi, COBOL.
+   B. Batas Senioritas & Tahun Pengalaman (Maksimal 1 Tahun):
+      - TERIMA jika lowongan untuk Fresh Graduate, Entry Level, Junior, Associate, Intern, syarat pengalaman maksimal 1 tahun (contoh: 0-1 tahun, min 1 tahun, 1 year), ATAU tidak mencantumkan syarat minimal tahun pengalaman sama sekali (selama bukan level Mid-Level/Senior/Lead).
+      - WAJIB TOLAK (set is_relevant = false) jika nama posisi mengandung level Mid-Level, Middle, Senior, Sr., Tech Lead, Team Lead, Principal, Staff Engineer, Architect, Head, VP, atau Manager.
+      - WAJIB TOLAK (set is_relevant = false) jika kualifikasi mewajibkan pengalaman lebih dari 1 tahun (contoh: min. 2 tahun, 2+ tahun, 2-3 tahun, 3-5 tahun, 2 years experience, > 1 tahun, lebih dari 1 tahun).
+   C. Batas Wilayah (Indonesia + Remote Singapura/Malaysia):
+      - TERIMA semua lowongan yang berlokasi atau menargetkan kandidat di Indonesia (WFO, Hybrid, maupun Remote Indonesia).
+      - TERIMA lowongan Singapura atau Malaysia HANYA jika bersifat Remote (WFH) dan tidak mewajibkan warga negara/PR/domisili lokal.
+      - WAJIB TOLAK (set is_relevant = false) jika lowongan WFO/Onsite/Hybrid di Singapura/Malaysia, atau berlokasi/menargetkan negara lain (Thailand, Vietnam, Filipina, US, UK, Eropa/EU/EMEA, Australia, Kanada, India, Jepang, Korea, China, Dubai/UAE, atau domain luar seperti .co.uk, .com.au).
+   D. Pengumuman Multi-Posisi:
+      - Jika satu pengumuman membuka beberapa posisi sekaligus, ekstrak HANYA posisi yang lolos syarat A, B, DAN C pada field position. Jika tidak ada satu pun yang memenuhi ketiganya, set is_relevant = false.
 3. category: "DEV" atau "FNB".
 4. apply_type & destination:
    - Jika iklan mencantumkan alamat email pengiriman berkas lamaran, set apply_type = "EMAIL" dan destination = alamat email bersih.
@@ -398,7 +405,7 @@ Aturan Ekstraksi:
    - Jika hanya menyertakan nomor WhatsApp tanpa email dan tanpa tautan form, set apply_type = "NONE" dan destination = "".
 5. company & position: Ekstrak nama perusahaan dan nama posisi secara ringkas dan tepat.
 6. subject_hint: Tulis instruksi subjek khusus jika tertulis di postingan/poster (misalnya "Posisi - Nama"). Jika tidak ada, kosongkan.
-7. notes: Tulis ringkasan singkat 1 kalimat mencakup syarat pengalaman (atau "Tanpa minimal tahun"), lokasi/sistem kerja, dan stack utama.`, sourceURL, captionText)
+7. notes: Tulis ringkasan padat 1-2 kalimat yang jelas (tanpa titik-titik terpotong) mencakup stack/teknologi utama, syarat pengalaman (atau "Tanpa minimal tahun"), lokasi & sistem kerja (WFO/Hybrid/Remote), serta tanggung jawab/kualifikasi inti.`, today, sourceURL, captionText)
 
 	parts := []*genai.Part{
 		{Text: prompt},

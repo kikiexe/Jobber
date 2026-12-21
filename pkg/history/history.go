@@ -7,8 +7,11 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
+
+var fileMu sync.Mutex
 
 type Entry struct {
 	ImageHash string    `json:"image_hash"`
@@ -42,6 +45,13 @@ func ComputeSHA256Bytes(data []byte) string {
 
 // LoadHistory reads history entries from the json file.
 func LoadHistory(filePath string) ([]Entry, error) {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+
+	return loadHistoryUnlocked(filePath)
+}
+
+func loadHistoryUnlocked(filePath string) ([]Entry, error) {
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
 		return []Entry{}, nil
 	}
@@ -63,15 +73,27 @@ func LoadHistory(filePath string) ([]Entry, error) {
 	return entries, nil
 }
 
-// SaveHistory writes the history entries to the json file.
+// SaveHistory writes the history entries atomically to the json file.
 func SaveHistory(filePath string, entries []Entry) error {
+	fileMu.Lock()
+	defer fileMu.Unlock()
+
+	return saveHistoryUnlocked(filePath, entries)
+}
+
+func saveHistoryUnlocked(filePath string, entries []Entry) error {
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal history: %w", err)
 	}
 
-	if err := os.WriteFile(filePath, data, 0644); err != nil {
-		return fmt.Errorf("failed to write history file: %w", err)
+	tmpPath := filePath + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0600); err != nil {
+		return fmt.Errorf("failed to write temporary history file: %w", err)
+	}
+
+	if err := os.Rename(tmpPath, filePath); err != nil {
+		return fmt.Errorf("failed to replace history file: %w", err)
 	}
 
 	return nil
@@ -97,7 +119,10 @@ func CheckDuplicate(entries []Entry, imageHash string, email string, position st
 
 // AddEntry records a new transaction in the history database file.
 func AddEntry(filePath string, company string, position string, email string, imageHash string) error {
-	entries, err := LoadHistory(filePath)
+	fileMu.Lock()
+	defer fileMu.Unlock()
+
+	entries, err := loadHistoryUnlocked(filePath)
 	if err != nil {
 		return err
 	}
@@ -111,5 +136,5 @@ func AddEntry(filePath string, company string, position string, email string, im
 	}
 
 	entries = append(entries, newEntry)
-	return SaveHistory(filePath, entries)
+	return saveHistoryUnlocked(filePath, entries)
 }

@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	SeenPostTTL = 14 * 24 * time.Hour // 14 days retention
+	SeenPostTTL   = 21 * 24 * time.Hour // 21 days retention (> PendingJobTTL to prevent re-crawling)
+	PendingJobTTL = 14 * 24 * time.Hour // 14 days (2 weeks) retention for pending jobs
 )
 
 type QueuedJob struct {
@@ -88,7 +89,31 @@ func (s *Store) load() error {
 		s.data.PendingDigest = []QueuedJob{}
 	}
 
+	if s.prunePendingLocked(time.Now()) {
+		_ = s.saveLocked()
+	}
+
 	return nil
+}
+
+func (s *Store) prunePendingLocked(now time.Time) bool {
+	if len(s.data.PendingDigest) == 0 {
+		return false
+	}
+
+	kept := make([]QueuedJob, 0, len(s.data.PendingDigest))
+	for _, j := range s.data.PendingDigest {
+		if now.Sub(j.DiscoveredAt) <= PendingJobTTL {
+			kept = append(kept, j)
+		}
+	}
+
+	if len(kept) == len(s.data.PendingDigest) {
+		return false
+	}
+
+	s.data.PendingDigest = kept
+	return true
 }
 
 // Save writes data atomically using a temporary file.
@@ -100,13 +125,14 @@ func (s *Store) Save() error {
 }
 
 func (s *Store) saveLocked() error {
-	// Auto prune seen posts older than 14 days
+	// Auto prune seen posts (> 14 days) and stale pending jobs (> 7 days)
 	now := time.Now()
 	for id, seenAt := range s.data.SeenPosts {
 		if now.Sub(seenAt) > SeenPostTTL {
 			delete(s.data.SeenPosts, id)
 		}
 	}
+	s.prunePendingLocked(now)
 
 	dir := filepath.Dir(s.filePath)
 	if dir != "" && dir != "." {
@@ -236,6 +262,10 @@ func (s *Store) GetEmailJobs() []QueuedJob {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.prunePendingLocked(time.Now()) {
+		_ = s.saveLocked()
+	}
+
 	var result []QueuedJob
 	for _, j := range s.data.PendingDigest {
 		if j.ApplyType == gemini.ApplyTypeEmail {
@@ -248,6 +278,10 @@ func (s *Store) GetEmailJobs() []QueuedJob {
 func (s *Store) GetManualJobs() []QueuedJob {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.prunePendingLocked(time.Now()) {
+		_ = s.saveLocked()
+	}
 
 	var result []QueuedJob
 	for _, j := range s.data.PendingDigest {
@@ -262,9 +296,51 @@ func (s *Store) GetAllPendingJobs() []QueuedJob {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.prunePendingLocked(time.Now()) {
+		_ = s.saveLocked()
+	}
+
 	result := make([]QueuedJob, len(s.data.PendingDigest))
 	copy(result, s.data.PendingDigest)
 	return result
+}
+
+// NormalizeJobID converts a job ID with special characters into a safe identifier for Telegram commands.
+func NormalizeJobID(id string) string {
+	r := strings.NewReplacer(":", "_", "/", "_", "-", "_", "@", "_")
+	return r.Replace(id)
+}
+
+// GetJobByID retrieves a queued job by exact ID, normalized ID, or short hash match.
+func (s *Store) GetJobByID(target string) (QueuedJob, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.prunePendingLocked(time.Now()) {
+		_ = s.saveLocked()
+	}
+
+	cleaned := strings.TrimSpace(target)
+	if cleaned == "" {
+		return QueuedJob{}, false
+	}
+
+	normalizedTarget := strings.ToLower(NormalizeJobID(cleaned))
+
+	for _, j := range s.data.PendingDigest {
+		if j.ID == cleaned {
+			return j, true
+		}
+		if strings.ToLower(NormalizeJobID(j.ID)) == normalizedTarget {
+			return j, true
+		}
+		// Match short hash suffix or substring (e.g. "bc5630e6" from "search:bc5630e65e5858e7")
+		if len(normalizedTarget) >= 6 && strings.Contains(strings.ToLower(NormalizeJobID(j.ID)), normalizedTarget) {
+			return j, true
+		}
+	}
+
+	return QueuedJob{}, false
 }
 
 func (s *Store) RemoveJobByID(jobID string) error {
@@ -288,4 +364,30 @@ func (s *Store) ClearPendingJobs() error {
 
 	s.data.PendingDigest = []QueuedJob{}
 	return s.saveLocked()
+}
+
+// PrunePending removes queued jobs for which keep returns false and persists the store if any were dropped.
+func (s *Store) PrunePending(keep func(QueuedJob) bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	kept := make([]QueuedJob, 0, len(s.data.PendingDigest))
+	removed := 0
+	for _, j := range s.data.PendingDigest {
+		if keep(j) {
+			kept = append(kept, j)
+		} else {
+			removed++
+		}
+	}
+
+	if removed == 0 {
+		return 0, nil
+	}
+
+	s.data.PendingDigest = kept
+	if err := s.saveLocked(); err != nil {
+		return removed, err
+	}
+	return removed, nil
 }

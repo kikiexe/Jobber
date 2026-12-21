@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Jobber Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      /* Replicate Design Tokens (DESIGN.md) */
+      --primary: #ea2804;
+      --primary-deep: #c01f00;
+      --on-primary: #ffffff;
+      --ink: #202020;
+      --body: #3a3a3a;
+      --charcoal: #575757;
+      --mute: #646464;
+      --ash: #8d8d8d;
+      --stone: #bbbbbb;
+      --on-dark: #fcfcfc;
+      --on-dark-mute: rgba(252, 252, 252, 0.72);
+      --canvas: #f9f7f3;
+      --surface-bone: #f3f0e8;
+      --surface-card: #ffffff;
+      --surface-dark: #202020;
+      --surface-deep: #000000;
+      --hairline: rgba(32, 32, 32, 0.12);
+      --hairline-strong: #202020;
+      --divider-dark: rgba(255, 255, 255, 0.2);
+      --badge-success: #2b9a66;
+      --ring-focus: rgba(59, 130, 246, 0.5);
+
+      --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 16px;
+      --radius-full: 9999px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: var(--font-ui);
+      font-size: 16px;
+      font-weight: 400;
+      line-height: 1.5;
+      background-color: var(--canvas);
+      color: var(--ink);
+      padding-bottom: 48px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Nav Bar */
+    .nav-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--canvas);
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .nav-inner {
+      max-width: 720px;
+      margin: 0 auto;
+      height: 60px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      color: var(--ink);
+    }
+
+    .brand-stamp {
+      width: 10px;
+      height: 10px;
+      border-radius: var(--radius-full);
+      background: var(--primary);
+      flex-shrink: 0;
+    }
+
+    .btn-sync {
+      background: var(--surface-card);
+      color: var(--ink);
+      border: 1px solid var(--hairline-strong);
+      border-radius: var(--radius-full);
+      height: 36px;
+      padding: 0 16px;
+      font-family: var(--font-ui);
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .btn-sync:hover {
+      background: var(--surface-dark);
+      color: var(--on-dark);
+    }
+
+    .btn-sync:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--ring-focus);
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 16px 0;
+    }
+
+    /* Editorial Page Header */
+    .editorial-header {
+      margin-bottom: 24px;
+    }
+
+    .page-title {
+      font-family: var(--font-display);
+      font-size: 40px;
+      font-weight: 700;
+      line-height: 1.0;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      margin-bottom: 10px;
+    }
+
+    .page-subtitle {
+      font-size: 14px;
+      color: var(--charcoal);
+      line-height: 1.43;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--badge-success);
+      color: var(--on-dark);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.33;
+      padding: 3px 10px;
+      border-radius: var(--radius-full);
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: var(--radius-full);
+      background: var(--on-dark);
+    }
+
+    /* Inset Bone Control Band */
+    .controls-band {
+      background: var(--surface-bone);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      margin-bottom: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Search Input (text-input) */
+    .search-wrapper {
+      position: relative;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 44px;
+      background: var(--surface-card);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-full);
+      color: var(--ink);
+      padding: 0 20px 0 42px;
+      font-family: var(--font-ui);
+      font-size: 15px;
+      font-weight: 400;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .search-input::placeholder {
+      color: var(--ash);
+    }
+
+    .search-input:focus {
+      border-color: var(--hairline-strong);
+      box-shadow: 0 0 0 3px var(--ring-focus);
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 16px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--mute);
+      display: flex;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    /* Sub-nav Filter Pills */
+    .filter-row {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+    }
+
+    .filter-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .filter-btn {
+      background: var(--surface-card);
+      border: 1px solid var(--hairline);
+      color: var(--ink);
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius-full);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      white-space: nowrap;
+      user-select: none;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+
+    .filter-btn:hover {
+      border-color: var(--hairline-strong);
+    }
+
+    .filter-btn.active {
+      background: var(--surface-dark);
+      color: var(--on-dark);
+      border-color: var(--surface-dark);
+    }
+
+    .filter-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--ring-focus);
+    }
+
+    /* Segmented Tabs */
+    .tabs-nav {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .tab-item {
+      height: 44px;
+      background: var(--canvas);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-full);
+      color: var(--charcoal);
+      padding: 0 12px;
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+
+    .tab-item:hover {
+      border-color: var(--hairline-strong);
+      color: var(--ink);
+    }
+
+    .tab-item.active {
+      background: var(--surface-dark);
+      color: var(--on-dark);
+      border-color: var(--surface-dark);
+    }
+
+    .count-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 8px;
+      border-radius: var(--radius-full);
+      background: var(--surface-bone);
+      color: var(--ink);
+    }
+
+    .tab-item.active .count-pill {
+      background: var(--primary);
+      color: var(--on-primary);
+    }
+
+    /* Job Cards Stream (model-card) */
+    .job-stream {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface-card);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: border-color 0.15s;
+    }
+
+    .card:hover {
+      border-color: var(--hairline-strong);
+    }
+
+    .card-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .meta-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge-tag {
+      background: var(--canvas);
+      color: var(--ink);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-full);
+      padding: 4px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: 0.02em;
+    }
+
+    .badge-dev {
+      background: var(--surface-dark);
+      color: var(--on-dark);
+      border-color: var(--surface-dark);
+    }
+
+    .badge-fnb {
+      background: var(--surface-bone);
+      color: var(--ink);
+      border-color: var(--hairline-strong);
+    }
+
+    .source-label {
+      font-size: 12px;
+      color: var(--charcoal);
+    }
+
+    .date-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--mute);
+    }
+
+    .card-heading {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .card-title {
+      font-family: var(--font-ui);
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .card-company {
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--charcoal);
+    }
+
+    /* Dark Code Well for Email / Destination (code-block) */
+    .code-well {
+      background: var(--surface-dark);
+      color: var(--on-dark);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .code-well-bar {
+      background: var(--surface-deep);
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--divider-dark);
+    }
+
+    .code-tab {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--on-dark);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding-bottom: 2px;
+      border-bottom: 2px solid var(--primary);
+    }
+
+    .code-well-body {
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--on-dark);
+      word-break: break-all;
+    }
+
+    /* Notes & Skill Tags */
+    .skill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .skill-pill {
+      background: var(--surface-bone);
+      color: var(--ink);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-full);
+      padding: 3px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.3;
+    }
+
+    .card-notes {
+      font-size: 14px;
+      color: var(--body);
+      background: var(--canvas);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      line-height: 1.45;
+    }
+
+    .jd-details {
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-sm);
+      background: var(--canvas);
+      overflow: hidden;
+    }
+
+    .jd-details summary {
+      cursor: pointer;
+      list-style: none;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+
+    .jd-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .jd-details summary::after {
+      content: "+";
+      font-family: var(--font-mono);
+      font-size: 14px;
+      color: var(--mute);
+    }
+
+    .jd-details[open] summary::after {
+      content: "\2212";
+    }
+
+    .jd-details-body {
+      padding: 0 12px 12px;
+      font-size: 13px;
+      color: var(--body);
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-top: 1px solid var(--hairline);
+      padding-top: 10px;
+    }
+
+    /* Card Actions */
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      padding-top: 4px;
+    }
+
+    .btn-primary-action {
+      flex: 1;
+      height: 44px;
+      background: var(--surface-dark);
+      color: var(--on-dark);
+      border: 1px solid var(--surface-dark);
+      border-radius: var(--radius-full);
+      padding: 0 20px;
+      font-family: var(--font-ui);
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .btn-primary-action:hover {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .btn-primary-action:active {
+      background: var(--primary-deep);
+      border-color: var(--primary-deep);
+    }
+
+    .btn-primary-action:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--ring-focus);
+    }
+
+    .btn-outline {
+      height: 44px;
+      background: var(--surface-card);
+      color: var(--ink);
+      border: 1px solid var(--hairline-strong);
+      border-radius: var(--radius-full);
+      padding: 0 18px;
+      font-family: var(--font-ui);
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .btn-outline:hover {
+      background: var(--surface-bone);
+    }
+
+    .btn-outline:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--ring-focus);
+    }
+
+    /* Empty & Loading States */
+    .state-panel {
+      background: var(--surface-bone);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      text-align: center;
+      padding: 48px 20px;
+      color: var(--charcoal);
+    }
+
+    .state-title {
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+
+    .state-desc {
+      font-size: 14px;
+      color: var(--mute);
+      line-height: 1.5;
+    }
+
+    /* Toast */
+    .toast-box {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(96px);
+      background: var(--surface-dark);
+      color: var(--on-dark);
+      border: 1px solid var(--divider-dark);
+      padding: 10px 18px;
+      border-radius: var(--radius-full);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      font-weight: 600;
+      transition: transform 0.2s ease-out;
+      z-index: 999;
+      pointer-events: none;
+      white-space: nowrap;
+      max-width: calc(100vw - 32px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .toast-box.visible {
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 480px) {
+      .page-title {
+        font-size: 32px;
+      }
+
+      .filter-btn {
+        height: 40px;
+      }
+
+      .btn-sync {
+        height: 40px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav-bar">
+    <div class="nav-inner">
+      <div class="brand-mark">
+        <span class="brand-stamp" aria-hidden="true"></span>
+        <span>Jobber</span>
+      </div>
+      <button class="btn-sync" onclick="fetchJobs()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M23 4v6h-6"/>
+          <path d="M1 20v-6h6"/>
+          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/>
+          <path d="M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+        </svg>
+        Perbarui
+      </button>
+    </div>
+  </nav>
+
+  <div class="container">
+    <header class="editorial-header">
+      <h1 class="page-title">Antrean Lowongan</h1>
+      <div class="page-subtitle">
+        <span class="live-pill"><span class="live-dot" aria-hidden="true"></span>ID &middot; Remote SG/MY &middot; &le;1 Thn</span>
+        <span id="statsHeader">Memuat antrean lowongan...</span>
+      </div>
+    </header>
+
+    <section class="controls-band" aria-label="Filter lowongan">
+      <div class="search-wrapper">
+        <div class="search-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+        </div>
+        <input type="text" id="filterInput" class="search-input" placeholder="Cari posisi, perusahaan, atau teknologi..." oninput="onSearchChange()">
+      </div>
+
+      <div class="filter-row">
+        <button class="filter-btn active" data-cat="ALL" onclick="setCategory('ALL')">Semua</button>
+        <button class="filter-btn" data-cat="DEV" onclick="setCategory('DEV')">Developer</button>
+        <button class="filter-btn" data-cat="FNB" onclick="setCategory('FNB')">FnB</button>
+        <button class="filter-btn" data-cat="REMOTE" onclick="setCategory('REMOTE')">Remote</button>
+      </div>
+
+      <div class="tabs-nav" role="tablist">
+        <button class="tab-item active" id="btnTabEmail" role="tab" aria-selected="true" onclick="setTab('EMAIL')">
+          <span>Email Otomatis</span>
+          <span class="count-pill" id="badgeEmail">0</span>
+        </button>
+        <button class="tab-item" id="btnTabManual" role="tab" aria-selected="false" onclick="setTab('MANUAL')">
+          <span>Portal Link</span>
+          <span class="count-pill" id="badgeManual">0</span>
+        </button>
+      </div>
+    </section>
+
+    <div id="loadingView" class="state-panel">
+      <div class="state-desc">Menghubungkan ke server Jobber...</div>
+    </div>
+
+    <main id="jobCardsContainer" class="job-stream" style="display: none;"></main>
+
+    <div id="emptyView" class="state-panel" style="display: none;">
+      <div class="state-title">Tidak Ada Lowongan</div>
+      <div id="emptyMessage" class="state-desc">Tidak ada entri yang cocok dengan kriteria pencarian saat ini.</div>
+    </div>
+  </div>
+
+  <div id="toastNotification" class="toast-box" role="status" aria-live="polite">Aksi tercatat</div>
+
+  <script>
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) {
+        tg.setHeaderColor("#f9f7f3");
+      }
+      if (tg.setBackgroundColor) {
+        tg.setBackgroundColor("#f9f7f3");
+      }
+    }
+
+    const appState = {
+      botUsername: "JobberFastBot",
+      tab: "EMAIL",
+      category: "ALL",
+      query: "",
+      emailList: [],
+      manualList: []
+    };
+
+    function notify(text) {
+      const toast = document.getElementById("toastNotification");
+      toast.textContent = text;
+      toast.classList.add("visible");
+      setTimeout(() => {
+        toast.classList.remove("visible");
+      }, 2000);
+    }
+
+    function triggerHaptic() {
+      if (tg && tg.HapticFeedback) {
+        tg.HapticFeedback.impactOccurred("light");
+      }
+    }
+
+    async function fetchJobs() {
+      triggerHaptic();
+      document.getElementById("loadingView").style.display = "block";
+      document.getElementById("jobCardsContainer").style.display = "none";
+      document.getElementById("emptyView").style.display = "none";
+
+      try {
+        const response = await fetch("/api/jobs");
+        if (!response.ok) throw new Error("Gagal mengambil data lowongan");
+        const payload = await response.json();
+
+        appState.botUsername = payload.bot_username || "JobberFastBot";
+        appState.emailList = payload.email_jobs || [];
+        appState.manualList = payload.manual_jobs || [];
+
+        document.getElementById("badgeEmail").textContent = appState.emailList.length;
+        document.getElementById("badgeManual").textContent = appState.manualList.length;
+        document.getElementById("statsHeader").textContent = `${appState.emailList.length} via email · ${appState.manualList.length} via portal`;
+
+        // Avoid landing on an empty Email tab when Portal Link already has jobs
+        if (appState.tab === "EMAIL" && appState.emailList.length === 0 && appState.manualList.length > 0) {
+          appState.tab = "MANUAL";
+          document.getElementById("btnTabEmail").classList.remove("active");
+          document.getElementById("btnTabEmail").setAttribute("aria-selected", "false");
+          document.getElementById("btnTabManual").classList.add("active");
+          document.getElementById("btnTabManual").setAttribute("aria-selected", "true");
+        }
+
+        renderCards();
+      } catch (err) {
+        document.getElementById("loadingView").style.display = "none";
+        document.getElementById("emptyView").style.display = "block";
+        document.getElementById("emptyMessage").textContent = "Kesalahan koneksi: " + err.message;
+      }
+    }
+
+    function setTab(tabName) {
+      triggerHaptic();
+      appState.tab = tabName;
+      const isEmail = tabName === "EMAIL";
+      const btnEmail = document.getElementById("btnTabEmail");
+      const btnManual = document.getElementById("btnTabManual");
+      btnEmail.classList.toggle("active", isEmail);
+      btnEmail.setAttribute("aria-selected", String(isEmail));
+      btnManual.classList.toggle("active", !isEmail);
+      btnManual.setAttribute("aria-selected", String(!isEmail));
+      renderCards();
+    }
+
+    function setCategory(catName) {
+      triggerHaptic();
+      appState.category = catName;
+      document.querySelectorAll(".filter-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.cat === catName);
+      });
+      renderCards();
+    }
+
+    function onSearchChange() {
+      appState.query = document.getElementById("filterInput").value.trim().toLowerCase();
+      renderCards();
+    }
+
+    function renderCards() {
+      document.getElementById("loadingView").style.display = "none";
+      const container = document.getElementById("jobCardsContainer");
+      const emptyView = document.getElementById("emptyView");
+
+      const currentDataset = appState.tab === "EMAIL" ? appState.emailList : appState.manualList;
+
+      const filtered = currentDataset.filter(item => {
+        if (appState.category === "DEV" && (item.category || "").toUpperCase() !== "DEV") return false;
+        if (appState.category === "FNB" && (item.category || "").toUpperCase() !== "FNB") return false;
+        if (appState.category === "REMOTE") {
+          const combined = (item.position + " " + item.notes + " " + item.source_name).toLowerCase();
+          if (!combined.includes("remote") && !combined.includes("wfh") && !combined.includes("anywhere")) return false;
+        }
+
+        if (appState.query) {
+          const q = appState.query;
+          const matchPos = (item.position || "").toLowerCase().includes(q);
+          const matchComp = (item.company || "").toLowerCase().includes(q);
+          const matchNotes = (item.notes || "").toLowerCase().includes(q);
+          const matchDesc = (item.description || "").toLowerCase().includes(q);
+          const matchSkills = (item.skills || []).join(" ").toLowerCase().includes(q);
+          const matchDest = (item.destination || "").toLowerCase().includes(q);
+          const matchSource = (item.source_name || "").toLowerCase().includes(q);
+          if (!matchPos && !matchComp && !matchNotes && !matchDesc && !matchSkills && !matchDest && !matchSource) return false;
+        }
+
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        container.style.display = "none";
+        emptyView.style.display = "block";
+        return;
+      }
+
+      emptyView.style.display = "none";
+      container.style.display = "flex";
+      container.innerHTML = "";
+
+      filtered.forEach(job => {
+        const cardElement = document.createElement("article");
+        cardElement.className = "card";
+
+        const isDev = (job.category || "").toUpperCase() === "DEV";
+        const badgeClass = isDev ? "badge-dev" : "badge-fnb";
+        const badgeText = isDev ? "DEV" : "FNB";
+
+        let destRow = "";
+        let primaryBtn = "";
+
+        if (appState.tab === "EMAIL") {
+          destRow = `
+            <div class="code-well">
+              <div class="code-well-bar">
+                <span class="code-tab">email</span>
+              </div>
+              <div class="code-well-body">${sanitize(job.destination)}</div>
+            </div>
+          `;
+          primaryBtn = `
+            <button class="btn-primary-action" onclick="initiateApplication('${sanitize(job.clean_id)}', '${sanitize(job.position)}')">
+              Siapkan Draf Email
+            </button>
+          `;
+        } else {
+          destRow = `
+            <div class="code-well">
+              <div class="code-well-bar">
+                <span class="code-tab">portal</span>
+              </div>
+              <div class="code-well-body">${sanitize(job.destination)}</div>
+            </div>
+          `;
+          primaryBtn = `
+            <button class="btn-primary-action" onclick="openExternal('${sanitize(job.destination)}')">
+              Buka Halaman Pendaftaran
+            </button>
+          `;
+        }
+
+        let sourceBtn = "";
+        if (job.source_url) {
+          sourceBtn = `<button class="btn-outline" onclick="openExternal('${sanitize(job.source_url)}')">Sumber</button>`;
+        }
+
+        let skillsRow = "";
+        if (Array.isArray(job.skills) && job.skills.length > 0) {
+          const pills = job.skills.map(s => `<span class="skill-pill">${sanitize(s)}</span>`).join("");
+          skillsRow = `<div class="skill-row">${pills}</div>`;
+        }
+
+        let notesRow = "";
+        if (job.notes && job.notes.trim()) {
+          notesRow = `<div class="card-notes">${sanitize(job.notes)}</div>`;
+        }
+
+        let descRow = "";
+        const rawDesc = (job.description || "").trim();
+        const isTruncatedSnippet = rawDesc.length < 320 && rawDesc.includes("...");
+        if (rawDesc && rawDesc !== (job.notes || "").trim() && !isTruncatedSnippet) {
+          descRow = `
+            <details class="jd-details">
+              <summary>Lihat deskripsi pekerjaan</summary>
+              <div class="jd-details-body">${sanitize(rawDesc)}</div>
+            </details>
+          `;
+        }
+
+        cardElement.innerHTML = `
+          <div class="card-meta">
+            <div class="meta-left">
+              <span class="badge-tag ${badgeClass}">${badgeText}</span>
+              <span class="source-label">${sanitize(job.source_name)}</span>
+            </div>
+            <time class="date-label">${sanitize(job.discovered_at || "")}</time>
+          </div>
+          <div class="card-heading">
+            <h2 class="card-title">${sanitize(job.position)}</h2>
+            <div class="card-company">${sanitize(job.company)}</div>
+          </div>
+          ${skillsRow}
+          ${destRow}
+          ${notesRow}
+          ${descRow}
+          <div class="card-actions">
+            ${primaryBtn}
+            ${sourceBtn}
+          </div>
+        `;
+
+        container.appendChild(cardElement);
+      });
+    }
+
+    function initiateApplication(cleanID, position) {
+      triggerHaptic();
+      notify(`Menghubungkan bot untuk ${position}...`);
+
+      const deepLink = `https://t.me/${appState.botUsername}?start=apply_${encodeURIComponent(cleanID)}`;
+
+      if (tg && tg.openTelegramLink) {
+        tg.openTelegramLink(deepLink);
+      } else {
+        window.location.href = deepLink;
+      }
+    }
+
+    function openExternal(url) {
+      triggerHaptic();
+      if (!url) return;
+      if (tg && tg.openLink) {
+        tg.openLink(url);
+      } else {
+        window.open(url, "_blank");
+      }
+    }
+
+    function sanitize(val) {
+      if (!val) return "";
+      return String(val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    fetchJobs();
+  </script>
+</body>
+</html>

@@ -17,6 +17,7 @@ func TestParseTelegramChannelHTML(t *testing.T) {
       Kualifikasi: Pengalaman 1 tahun Go, REST API.<br>
       Daftar di <a href="https://forms.gle/xyz123">Formulir Pendaftaran</a> atau kirim email ke hr@example.com.
     </div>
+    <a class="tgme_widget_message_date" href="https://t.me/lokerit/101"><time datetime="2026-04-01T10:30:00+00:00">10:30</time></a>
   </div>
   <div class="tgme_widget_message" data-post="lokerit/102">
     <div class="tgme_widget_message_photo_wrap" style="background-image:url('https://cdn.telegram.org/file/102.jpg')"></div>
@@ -42,6 +43,9 @@ func TestParseTelegramChannelHTML(t *testing.T) {
 	}
 	if !strings.Contains(first.Text, "Formulir Pendaftaran (https://forms.gle/xyz123)") {
 		t.Errorf("expected text to include extracted href, got %s", first.Text)
+	}
+	if first.PublishedAt.IsZero() || first.PublishedAt.Year() != 2026 || first.PublishedAt.Month() != 4 {
+		t.Errorf("expected parsed PublishedAt 2026-04-01, got %v", first.PublishedAt)
 	}
 
 	second := posts[1]

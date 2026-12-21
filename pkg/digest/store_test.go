@@ -130,8 +130,8 @@ func TestStore_SeenPosts_AutoPrune(t *testing.T) {
 		t.Fatalf("failed to create store: %v", err)
 	}
 
-	// Manually inject an old seen post (> 14 days) and a fresh one
-	oldTime := time.Now().Add(-15 * 24 * time.Hour)
+	// Manually inject an old seen post (> SeenPostTTL) and a fresh one
+	oldTime := time.Now().Add(-(SeenPostTTL + 24*time.Hour))
 	freshTime := time.Now().Add(-1 * time.Hour)
 
 	store.mu.Lock()
@@ -154,6 +154,59 @@ func TestStore_SeenPosts_AutoPrune(t *testing.T) {
 	}
 	if !reloadedStore.HasSeen("fresh_post") {
 		t.Errorf("expected fresh_post to be retained")
+	}
+}
+
+func TestStore_PendingJobs_AutoPrune(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "jobber_digest_prune_test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	filePath := filepath.Join(tempDir, "digest_state.json")
+	store, err := NewStore(filePath)
+	if err != nil {
+		t.Fatalf("failed to create store: %v", err)
+	}
+
+	staleJob := QueuedJob{
+		ID:           "tg:stale",
+		Category:     "DEV",
+		ApplyType:    gemini.ApplyTypeEmail,
+		Company:      "Old Corp",
+		Position:     "Backend Developer",
+		Destination:  "hr@oldcorp.id",
+		DiscoveredAt: time.Now().Add(-(PendingJobTTL + 24*time.Hour)),
+	}
+	freshJob := QueuedJob{
+		ID:           "tg:fresh",
+		Category:     "DEV",
+		ApplyType:    gemini.ApplyTypeEmail,
+		Company:      "Fresh Corp",
+		Position:     "Fullstack Developer",
+		Destination:  "hr@freshcorp.id",
+		DiscoveredAt: time.Now().Add(-2 * time.Hour),
+	}
+
+	// Bypass AddJob save prune by writing raw state and reloading
+	store.mu.Lock()
+	store.data.PendingDigest = []QueuedJob{staleJob, freshJob}
+	store.mu.Unlock()
+
+	// GetEmailJobs must auto-prune stale job on read
+	emails := store.GetEmailJobs()
+	if len(emails) != 1 || emails[0].ID != "tg:fresh" {
+		t.Fatalf("expected only fresh job after auto-prune, got %+v", emails)
+	}
+
+	// Reload from disk and verify stale job stayed pruned
+	reloaded, err := NewStore(filePath)
+	if err != nil {
+		t.Fatalf("failed to reload store: %v", err)
+	}
+	if jobs := reloaded.GetAllPendingJobs(); len(jobs) != 1 || jobs[0].ID != "tg:fresh" {
+		t.Fatalf("expected 1 fresh job persisted after reload, got %+v", jobs)
 	}
 }
 
@@ -180,5 +233,54 @@ func TestStore_OwnerChatID(t *testing.T) {
 
 	if store.GetOwnerChatID() != 987654321 {
 		t.Errorf("expected 987654321, got %d", store.GetOwnerChatID())
+	}
+}
+
+func TestStore_GetJobByID(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "jobber_digest_test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	filePath := filepath.Join(tempDir, "digest_state.json")
+	store, err := NewStore(filePath)
+	if err != nil {
+		t.Fatalf("failed to create store: %v", err)
+	}
+
+	job := QueuedJob{
+		ID:          "search:bc5630e65e5858e7",
+		Category:    "DEV",
+		ApplyType:   gemini.ApplyTypeEmail,
+		Company:     "Find Your Tutor",
+		Position:    "Fullstack Developer",
+		Destination: "contact@findyourtutor.co.uk",
+	}
+
+	_, _ = store.AddJob(job)
+
+	// Test exact ID match
+	found, ok := store.GetJobByID("search:bc5630e65e5858e7")
+	if !ok || found.Company != "Find Your Tutor" {
+		t.Errorf("expected exact match, got %v (ok=%v)", found, ok)
+	}
+
+	// Test normalized ID match (replace : and / with _)
+	found, ok = store.GetJobByID("search_bc5630e65e5858e7")
+	if !ok || found.Company != "Find Your Tutor" {
+		t.Errorf("expected normalized match, got %v (ok=%v)", found, ok)
+	}
+
+	// Test short hash match
+	found, ok = store.GetJobByID("bc5630e6")
+	if !ok || found.Company != "Find Your Tutor" {
+		t.Errorf("expected short hash match, got %v (ok=%v)", found, ok)
+	}
+
+	// Test nonexistent
+	_, ok = store.GetJobByID("nonexistent_id")
+	if ok {
+		t.Errorf("expected false for nonexistent id")
 	}
 }

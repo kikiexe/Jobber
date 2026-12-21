@@ -45,6 +45,7 @@ func TestParseJobRSS_ContentEncodedAndLinks(t *testing.T) {
     <item>
       <title>PT Kopi Nusantara</title>
       <link>https://example.com/barista/456</link>
+      <pubDate>Wed, 01 Apr 2026 08:00:00 +0700</pubDate>
       <description>Ringkasan terpotong...</description>
       <content:encoded><![CDATA[<p>Dicari <b>Barista Full Time</b> penempatan Bandung.</p><p>Daftar melalui <a href="https://forms.gle/barista123">Formulir Online</a> atau email ke hrd@kopinusantara.id</p>]]></content:encoded>
     </item>
@@ -72,5 +73,44 @@ func TestParseJobRSS_ContentEncodedAndLinks(t *testing.T) {
 	}
 	if !strings.Contains(p.Text, "https://forms.gle/barista123") {
 		t.Errorf("expected anchor href link to be extracted, got %s", p.Text)
+	}
+	if p.PublishedAt.IsZero() || p.PublishedAt.Year() != 2026 || p.PublishedAt.Month() != 4 {
+		t.Errorf("expected parsed PublishedAt from pubDate, got %v", p.PublishedAt)
+	}
+}
+
+func TestParseInstagramEmbedHTML(t *testing.T) {
+	sample := `<div class="Embed"><img class="EmbeddedMediaImage" src="https://scontent.cdninstagram.com/poster123.jpg" /><div class="Caption"><a class="CaptionUsername">loker_it</a><br /><br />Dibutuhkan Fullstack Developer (React &amp; Laravel)<br />Kirim CV ke hrd&#064;tech.id<div class="CaptionComments">komentar netizen</div></div></div>`
+
+	caption, imgURL := ParseInstagramEmbedHTML(sample)
+	if imgURL != "https://scontent.cdninstagram.com/poster123.jpg" {
+		t.Errorf("expected poster image URL, got %s", imgURL)
+	}
+	if !strings.Contains(caption, "hrd@tech.id") {
+		t.Errorf("expected decoded email hrd@tech.id in caption, got %s", caption)
+	}
+	if strings.Contains(caption, "komentar netizen") {
+		t.Errorf("expected CaptionComments to be excluded, got %s", caption)
+	}
+}
+
+func TestExtractWebPageText(t *testing.T) {
+	sample := `<!DOCTYPE html><html><body>
+		<header><nav>Home | About | Login</nav></header>
+		<article>
+			<h1>Lowongan Full Stack Developer</h1>
+			<p>RS Meilia Cibubur membuka lowongan Full Stack Developer untuk kandidat pengalaman 1 tahun.</p>
+			<ul><li>Menguasai PHP, Laravel, JavaScript, dan MySQL</li><li>Kirim CV ke hrd@yakesma.org dengan subjek Nama - Staff IT Dev</li></ul>
+		</article>
+		<script>console.log("ignore me");</script>
+		<footer>Copyright 2026</footer>
+	</body></html>`
+
+	got := ExtractWebPageText(sample)
+	if !strings.Contains(got, "hrd@yakesma.org") || !strings.Contains(got, "Laravel") {
+		t.Errorf("expected article job text extracted, got: %s", got)
+	}
+	if strings.Contains(got, "Copyright 2026") || strings.Contains(got, "ignore me") || strings.Contains(got, "Home | About") {
+		t.Errorf("expected nav/script/footer stripped, got: %s", got)
 	}
 }

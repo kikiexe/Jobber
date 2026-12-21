@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"jobber/pkg/config"
@@ -65,6 +67,23 @@ func (s *Service) runPeriodicScanLoop(ctx context.Context) {
 	}
 
 	log.Printf("Scheduler: Periodic background scan loop active (interval: %v)", interval)
+
+	// Run an initial background scan shortly after startup so deploys/restarts refresh immediately
+	select {
+	case <-ctx.Done():
+		log.Println("Scheduler: Periodic scan loop stopped")
+		return
+	case <-time.After(10 * time.Second):
+		log.Println("Scheduler: Triggering startup background scan")
+		summary, err := s.runner.Run(ctx)
+		if err != nil {
+			log.Printf("Scheduler: Startup scan error: %v", err)
+		} else {
+			log.Printf("Scheduler: Startup scan completed. Auto-applied %d, added %d new jobs (fetched %d, AI inspected %d)", summary.AutoApplied, summary.NewJobsAdded, summary.TotalFetched, summary.InspectedPosts)
+			s.notifyAutoApplied(summary)
+		}
+	}
+
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -79,7 +98,8 @@ func (s *Service) runPeriodicScanLoop(ctx context.Context) {
 			if err != nil {
 				log.Printf("Scheduler: Periodic scan error: %v", err)
 			} else {
-				log.Printf("Scheduler: Periodic scan completed. Added %d new jobs from %d inspected posts", summary.NewJobsAdded, summary.InspectedPosts)
+				log.Printf("Scheduler: Periodic scan completed. Auto-applied %d, added %d new jobs from %d inspected posts", summary.AutoApplied, summary.NewJobsAdded, summary.InspectedPosts)
+				s.notifyAutoApplied(summary)
 			}
 		}
 	}
@@ -98,7 +118,9 @@ func (s *Service) runDailyDigestLoop(ctx context.Context) {
 			return
 		case <-time.After(waitDuration):
 			log.Println("Scheduler: Triggering daily morning refresh scan before sending digest")
-			_, _ = s.runner.Run(ctx)
+			if summary, err := s.runner.Run(ctx); err == nil {
+				s.notifyAutoApplied(summary)
+			}
 
 			s.SendDigestToOwner()
 		}
@@ -122,15 +144,60 @@ func (s *Service) SendDigestToOwner() {
 		return
 	}
 
-	digestText := digest.FormatDailyDigest(emailJobs, manualJobs)
-	chunks := digest.SplitTelegramMessages(digestText, digest.MaxTelegramMessageRunes)
+	summaryText := fmt.Sprintf("*REKAP LOWONGAN KERJA HARIAN*\n\nBerikut rekap lowongan kerja terkurasi untuk profil Anda hari ini:\n\n* Jalur Email Otomatis: *%d lowongan*\n* Jalur Portal / Link: *%d lowongan*\n\nBuka dashboard interaktif untuk mencari, memfilter, dan langsung mengirim lamaran tanpa membanjiri ruang obrolan:", len(emailJobs), len(manualJobs))
 
-	for _, chunk := range chunks {
-		msg := tgbotapi.NewMessage(ownerChatID, chunk)
-		_, err := s.bot.Send(msg)
-		if err != nil {
-			log.Printf("Scheduler: Failed to send digest chunk: %v", err)
-		}
+	msg := tgbotapi.NewMessage(ownerChatID, summaryText)
+	msg.ParseMode = "Markdown"
+
+	type webAppInfo struct {
+		URL string `json:"url"`
+	}
+	type webAppButton struct {
+		Text   string      `json:"text"`
+		WebApp *webAppInfo `json:"web_app,omitempty"`
+	}
+	type webAppMarkup struct {
+		InlineKeyboard [][]webAppButton `json:"inline_keyboard"`
+	}
+
+	msg.ReplyMarkup = webAppMarkup{
+		InlineKeyboard: [][]webAppButton{
+			{
+				{
+					Text:   "Buka Dashboard Lowongan",
+					WebApp: &webAppInfo{URL: "https://jobber-bot.duckdns.org"},
+				},
+			},
+		},
+	}
+
+	if _, err := s.bot.Send(msg); err != nil {
+		log.Printf("Scheduler: Failed to send daily digest summary: %v", err)
+		return
 	}
 	log.Printf("Scheduler: Daily digest sent successfully to chat ID %d (%d email, %d manual)", ownerChatID, len(emailJobs), len(manualJobs))
+}
+
+func (s *Service) notifyAutoApplied(summary *crawler.ScanSummary) {
+	if summary == nil || len(summary.AutoAppliedJobs) == 0 {
+		return
+	}
+	ownerChatID := s.store.GetOwnerChatID()
+	if ownerChatID == 0 {
+		log.Println("Scheduler: Skipping auto-apply Telegram notification because OwnerChatID is not registered yet")
+		return
+	}
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("LAMARAN EMAIL TERKIRIM OTOMATIS (%d)\n", len(summary.AutoAppliedJobs)))
+	for i, job := range summary.AutoAppliedJobs {
+		sb.WriteString(fmt.Sprintf("\n%d. %s - %s\n   Email: %s\n   Subjek: %s\n", i+1, job.Position, job.Company, job.Email, job.Subject))
+	}
+	if summary.AutoApplyFailed > 0 {
+		sb.WriteString(fmt.Sprintf("\nCatatan: %d lowongan email gagal dikirim otomatis dan masuk ke antrean manual.", summary.AutoApplyFailed))
+	}
+
+	if _, err := s.bot.Send(tgbotapi.NewMessage(ownerChatID, sb.String())); err != nil {
+		log.Printf("Scheduler: Failed to send auto-apply notification: %v", err)
+	}
 }

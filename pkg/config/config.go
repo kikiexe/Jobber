@@ -31,22 +31,33 @@ type Config struct {
 	SerperAPIKey       string
 	DigestHour         int
 	DigestMinute       int
-	ScanIntervalHours  int
-	MaxPostsPerScan    int
+	ScanIntervalHours    int
+	MaxPostsPerScan      int
+	BlacklistedCompanies []string
+	AutoApplyEmail       bool
 }
 
-// Default queries when JOB_SEARCH_QUERIES is not configured
+// Default queries when JOB_SEARCH_QUERIES is not configured (clean Indonesia-only queries compatible with Serper free tier)
 var defaultSearchQueries = []string{
-	"loker software developer jakarta OR remote \"email\" -site:youtube.com",
-	"lowongan backend frontend golang react \"email\" -site:youtube.com",
-	"lowongan barista cafe jakarta OR bandung OR yogyakarta \"email\" -site:youtube.com",
-	"site:threads.net (\"loker developer\" OR \"loker programmer\" OR \"loker barista\") \"email\"",
-	"site:linkedin.com/posts (\"hiring software\" OR \"loker barista\" OR \"hiring barista\") (\"kirim cv\" OR \"email\")",
+	`lowongan fullstack developer indonesia kirim cv email`,
+	`lowongan backend developer laravel php nodejs indonesia kirim cv email`,
+	`lowongan frontend developer react nextjs typescript indonesia kirim cv email`,
+	`hiresflow fullstack backend frontend developer instagram`,
+	`lokerit.tech loker.programmerr fullstack web developer instagram`,
+	`loker_it loker_programer.id web developer laravel react instagram`,
+	`lowongan web developer yogyakarta jogja sleman kirim cv email`,
+	`lowongan web developer bandung surabaya semarang bali kirim cv email`,
+	`lowongan junior software engineer fresh graduate jakarta remote indonesia`,
+	`lowongan software engineer fullstack laravel react dealls glints kalibrr`,
+	`lowongan web3 blockchain solidity developer indonesia jakarta bali remote`,
+	`remote junior fullstack backend developer singapore malaysia`,
+	`lowongan barista kedai kopi coffee shop yogyakarta sleman kirim cv`,
 }
 
 // Default telegram job channels when TG_JOB_CHANNELS is not configured
 var defaultTelegramChannels = []string{
 	"LokerDeveloper",
+	"lokerbandung",
 	"infolokerblog",
 	"lokerblog",
 	"disnakerja",
@@ -131,7 +142,8 @@ func LoadConfig(envPath string) (*Config, error) {
 		DigestHour:        8,
 		DigestMinute:      0,
 		ScanIntervalHours: 6,
-		MaxPostsPerScan:   8,
+		MaxPostsPerScan:   15,
+		AutoApplyEmail:    true,
 	}
 
 	portStr := envVars["SMTP_PORT"]
@@ -223,6 +235,23 @@ func LoadConfig(envPath string) (*Config, error) {
 			return nil, fmt.Errorf("invalid MAX_POSTS_PER_SCAN (min 1): %s", mppsStr)
 		}
 		cfg.MaxPostsPerScan = mpps
+	}
+
+	if blStr := envVars["BLACKLISTED_COMPANIES"]; blStr != "" {
+		for _, item := range strings.Split(blStr, ",") {
+			cleaned := strings.ToLower(strings.TrimSpace(item))
+			if cleaned != "" {
+				cfg.BlacklistedCompanies = append(cfg.BlacklistedCompanies, cleaned)
+			}
+		}
+	}
+
+	if autoApplyStr := envVars["AUTO_APPLY_EMAIL"]; autoApplyStr != "" {
+		parsed, err := strconv.ParseBool(autoApplyStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid AUTO_APPLY_EMAIL (true/false): %s", autoApplyStr)
+		}
+		cfg.AutoApplyEmail = parsed
 	}
 
 	// Validate required fields

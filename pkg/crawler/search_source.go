@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"log"
 	"net/url"
 	"strings"
+	"time"
 
 	"jobber/pkg/httputil"
 )
@@ -20,6 +22,9 @@ const (
 var defaultPortalRSSKeywords = []string{
 	"developer",
 	"programmer",
+	"web",
+	"laravel",
+	"react",
 	"barista",
 }
 
@@ -47,10 +52,23 @@ func (s *SearchEngineSource) Name() string {
 }
 
 func (s *SearchEngineSource) Fetch(ctx context.Context) ([]RawPost, error) {
+	var combined []RawPost
 	if s.serperAPIKey != "" {
-		return s.fetchAllSerper(ctx)
+		serperPosts, err := s.fetchAllSerper(ctx)
+		if err == nil {
+			combined = append(combined, serperPosts...)
+		}
 	}
-	return s.fetchAllPortalRSS(ctx)
+	rssQueries := s.queries
+	if s.serperAPIKey != "" {
+		// When Serper is active, queries are multi-word Google search phrases; use crisp single keywords for WordPress/Blogger RSS
+		rssQueries = nil
+	}
+	rssPosts, err := s.fetchAllPortalRSSWithQueries(ctx, rssQueries)
+	if err == nil {
+		combined = append(combined, rssPosts...)
+	}
+	return combined, nil
 }
 
 func (s *SearchEngineSource) fetchAllSerper(ctx context.Context) ([]RawPost, error) {
@@ -69,6 +87,7 @@ func (s *SearchEngineSource) fetchAllSerper(ctx context.Context) ([]RawPost, err
 
 		posts, err := s.fetchSerper(ctx, trimmed)
 		if err != nil {
+			log.Printf("Serper search failed for query %q: %v", trimmed, err)
 			continue
 		}
 		allPosts = append(allPosts, posts...)
@@ -77,7 +96,11 @@ func (s *SearchEngineSource) fetchAllSerper(ctx context.Context) ([]RawPost, err
 }
 
 func (s *SearchEngineSource) fetchAllPortalRSS(ctx context.Context) ([]RawPost, error) {
-	feedTargets := buildPortalRSSFeedTargets(s.queries)
+	return s.fetchAllPortalRSSWithQueries(ctx, s.queries)
+}
+
+func (s *SearchEngineSource) fetchAllPortalRSSWithQueries(ctx context.Context, queries []string) ([]RawPost, error) {
+	feedTargets := buildPortalRSSFeedTargets(queries)
 	var allPosts []RawPost
 
 	for _, target := range feedTargets {
@@ -158,7 +181,10 @@ func buildPortalRSSFeedTargets(configuredQueries []string) []rssTarget {
 
 type serperRequest struct {
 	Query string `json:"q"`
+	Gl    string `json:"gl,omitempty"`
+	Hl    string `json:"hl,omitempty"`
 	Tbs   string `json:"tbs,omitempty"`
+	Num   int    `json:"num,omitempty"`
 }
 
 type serperOrganicItem struct {
@@ -174,7 +200,10 @@ type serperResponse struct {
 func (s *SearchEngineSource) fetchSerper(ctx context.Context, query string) ([]RawPost, error) {
 	reqPayload := serperRequest{
 		Query: query,
-		Tbs:   "qdr:d",
+		Gl:    "id",
+		Hl:    "id",
+		Tbs:   "qdr:m",
+		Num:   10,
 	}
 	payloadBytes, err := json.Marshal(reqPayload)
 	if err != nil {
@@ -190,7 +219,24 @@ func (s *SearchEngineSource) fetchSerper(ctx context.Context, query string) ([]R
 		return nil, fmt.Errorf("serper request failed: %w", err)
 	}
 
-	return ParseSerperJSON(respBytes)
+	posts, err := ParseSerperJSON(respBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	// Unwrap google.com/goto?url=... redirects so Instagram/LinkedIn enrichers and dedup hashes see the real URL
+	for i := range posts {
+		if strings.Contains(strings.ToLower(posts[i].SourceURL), "google.com/goto") {
+			if resolved, err := s.client.ResolveRedirectURL(ctx, posts[i].SourceURL); err == nil && resolved != "" && resolved != posts[i].SourceURL {
+				posts[i].SourceURL = resolved
+				posts[i].SourceName = detectSearchSourceName(resolved)
+				idHash := fmt.Sprintf("%x", sha256.Sum256([]byte(resolved)))
+				posts[i].ID = fmt.Sprintf("search:%s", idHash[:16])
+			}
+		}
+	}
+
+	return posts, nil
 }
 
 // ParseSerperJSON parses the JSON response from Serper.
@@ -210,13 +256,31 @@ func ParseSerperJSON(data []byte) ([]RawPost, error) {
 		idHash := fmt.Sprintf("%x", sha256.Sum256([]byte(item.Link)))
 		posts = append(posts, RawPost{
 			ID:         fmt.Sprintf("search:%s", idHash[:16]),
-			SourceName: "Search (Google Serper)",
+			SourceName: detectSearchSourceName(item.Link),
 			SourceURL:  item.Link,
 			Text:       combinedText,
 		})
 	}
 
 	return posts, nil
+}
+
+func detectSearchSourceName(link string) string {
+	lower := strings.ToLower(link)
+	switch {
+	case strings.Contains(lower, "instagram.com"):
+		return "Instagram (via Serper)"
+	case strings.Contains(lower, "linkedin.com"):
+		return "LinkedIn (via Serper)"
+	case strings.Contains(lower, "threads.net"):
+		return "Threads (via Serper)"
+	case strings.Contains(lower, "jobstreet.com"):
+		return "JobStreet (via Serper)"
+	case strings.Contains(lower, "glints.com"):
+		return "Glints (via Serper)"
+	default:
+		return "Search (Google Serper)"
+	}
 }
 
 type rssChannel struct {
@@ -226,8 +290,29 @@ type rssChannel struct {
 type rssItem struct {
 	Title          string `xml:"title"`
 	Link           string `xml:"link"`
+	PubDate        string `xml:"pubDate"`
 	Description    string `xml:"description"`
 	ContentEncoded string `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
+}
+
+func parseRSSDate(raw string) time.Time {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}
+	}
+	formats := []string{
+		time.RFC1123Z,
+		time.RFC1123,
+		time.RFC822Z,
+		time.RFC822,
+		time.RFC3339,
+	}
+	for _, layout := range formats {
+		if t, err := time.Parse(layout, trimmed); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 type rssFeed struct {
@@ -269,10 +354,11 @@ func ParseJobRSS(data []byte, sourceLabel string) ([]RawPost, error) {
 
 		idHash := fmt.Sprintf("%x", sha256.Sum256([]byte(link)))
 		posts = append(posts, RawPost{
-			ID:         fmt.Sprintf("rss:%s", idHash[:16]),
-			SourceName: sourceLabel,
-			SourceURL:  link,
-			Text:       combinedText,
+			ID:          fmt.Sprintf("rss:%s", idHash[:16]),
+			SourceName:  sourceLabel,
+			SourceURL:   link,
+			Text:        combinedText,
+			PublishedAt: parseRSSDate(item.PubDate),
 		})
 	}
 

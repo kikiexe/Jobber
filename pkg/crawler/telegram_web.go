@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"jobber/pkg/httputil"
 
@@ -13,7 +14,8 @@ import (
 )
 
 var (
-	bgImageRegex = regexp.MustCompile(`background-image:\s*url\(['"]?(https?://[^'"]+)['"]?\)`)
+	bgImageRegex       = regexp.MustCompile(`background-image:\s*url\(['"]?(https?://[^'"]+)['"]?\)`)
+	instagramPostRegex = regexp.MustCompile(`(?i)instagram\.com/(?:[^/]+/)?(p|reel)/([A-Za-z0-9_-]+)`)
 )
 
 type TelegramWebSource struct {
@@ -85,11 +87,21 @@ func extractMessagePost(msgNode *html.Node, dataPost string, channelUsername str
 
 	var textParts []string
 	var imageURL string
+	var publishedAt time.Time
 
 	var walkMsg func(*html.Node)
 	walkMsg = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			classVal := getAttr(n, "class")
+
+			// Extract publish timestamp from <time datetime="...">
+			if publishedAt.IsZero() && n.Data == "time" {
+				if dt := strings.TrimSpace(getAttr(n, "datetime")); dt != "" {
+					if parsed, err := time.Parse(time.RFC3339, dt); err == nil {
+						publishedAt = parsed
+					}
+				}
+			}
 
 			// Check for photo background image
 			if imageURL == "" && (strings.Contains(classVal, "tgme_widget_message_photo_wrap") || strings.Contains(classVal, "link_preview_image")) {
@@ -117,11 +129,12 @@ func extractMessagePost(msgNode *html.Node, dataPost string, channelUsername str
 	combinedText := strings.TrimSpace(strings.Join(textParts, "\n\n"))
 
 	return RawPost{
-		ID:         postID,
-		SourceName: fmt.Sprintf("Telegram @%s", channelUsername),
-		SourceURL:  sourceURL,
-		Text:       combinedText,
-		ImageURL:   imageURL,
+		ID:          postID,
+		SourceName:  fmt.Sprintf("Telegram @%s", channelUsername),
+		SourceURL:   sourceURL,
+		Text:        combinedText,
+		ImageURL:    imageURL,
+		PublishedAt: publishedAt,
 	}
 }
 
@@ -145,6 +158,9 @@ func extractTextAndLinks(n *html.Node) string {
 		if node.Type == html.TextNode {
 			sb.WriteString(node.Data)
 		} else if node.Type == html.ElementNode {
+			if node.Data == "div" && strings.Contains(getAttr(node, "class"), "CaptionComments") {
+				return
+			}
 			switch node.Data {
 			case "script", "style":
 				return
@@ -192,4 +208,159 @@ func getAttr(n *html.Node, attrName string) string {
 		}
 	}
 	return ""
+}
+
+const maxEnrichedPageChars = 3500
+
+var skipWebEnrichHosts = []string{
+	"instagram.com", "linkedin.com", "facebook.com", "fb.com",
+	"threads.net", "twitter.com", "x.com", "tiktok.com", "google.com",
+}
+
+func shouldSkipWebEnrich(rawURL string) bool {
+	lower := strings.ToLower(rawURL)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return true
+	}
+	for _, host := range skipWebEnrichHosts {
+		if strings.Contains(lower, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// EnrichPostIfNeeded fetches the public Instagram captioned embed page for Instagram post URLs,
+// or fetches the full article text for regular web pages returned as short Google Serper snippets.
+func EnrichPostIfNeeded(ctx context.Context, client *httputil.Client, post *RawPost) {
+	if post == nil || client == nil {
+		return
+	}
+
+	// 1. Instagram posts -> captioned embed (full caption + flyer image)
+	if matches := instagramPostRegex.FindStringSubmatch(post.SourceURL); len(matches) >= 3 {
+		embedURL := fmt.Sprintf("https://www.instagram.com/%s/%s/embed/captioned/", matches[1], matches[2])
+		bodyBytes, _, err := client.GetBytes(ctx, embedURL, httputil.MaxHTMLBytes)
+		if err != nil {
+			return
+		}
+		caption, imgURL := ParseInstagramEmbedHTML(string(bodyBytes))
+		if caption != "" {
+			post.Text = strings.TrimSpace(fmt.Sprintf("%s\n\n%s", post.Text, caption))
+		}
+		if post.ImageURL == "" && imgURL != "" {
+			post.ImageURL = imgURL
+		}
+		return
+	}
+
+	// 2. Regular web pages from Google Serper -> replace truncated "..." snippet with full page text
+	if strings.HasPrefix(post.ID, "search:") && !shouldSkipWebEnrich(post.SourceURL) {
+		bodyBytes, mimeType, err := client.GetBytes(ctx, post.SourceURL, httputil.MaxHTMLBytes)
+		if err != nil || !strings.Contains(strings.ToLower(mimeType), "html") {
+			return
+		}
+		fullText := ExtractWebPageText(string(bodyBytes))
+		if len(fullText) >= 150 {
+			if len(fullText) > maxEnrichedPageChars {
+				fullText = fullText[:maxEnrichedPageChars]
+			}
+			headline := strings.TrimSpace(strings.SplitN(post.Text, "\n", 2)[0])
+			if headline != "" && !strings.Contains(strings.ToLower(fullText), strings.ToLower(headline)) {
+				post.Text = headline + "\n\n" + fullText
+			} else {
+				post.Text = fullText
+			}
+		}
+	}
+}
+
+// ExtractWebPageText extracts clean readable job description text from an HTML page,
+// preferring <article> or <main> and stripping nav, header, footer, script, and style noise.
+func ExtractWebPageText(rawHTML string) string {
+	doc, err := html.Parse(strings.NewReader(rawHTML))
+	if err != nil {
+		return ""
+	}
+
+	var findTag func(*html.Node, string) *html.Node
+	findTag = func(n *html.Node, tag string) *html.Node {
+		if n.Type == html.ElementNode && n.Data == tag {
+			return n
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if found := findTag(c, tag); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+
+	extractClean := func(root *html.Node) string {
+		if root == nil {
+			return ""
+		}
+		var sb strings.Builder
+		var walk func(*html.Node)
+		walk = func(n *html.Node) {
+			if n.Type == html.TextNode {
+				sb.WriteString(n.Data)
+			} else if n.Type == html.ElementNode {
+				switch n.Data {
+				case "script", "style", "noscript", "svg", "nav", "header", "footer", "aside", "form", "iframe", "button":
+					return
+				case "br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "section":
+					sb.WriteString("\n")
+				}
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				walk(c)
+			}
+		}
+		walk(root)
+
+		var lines []string
+		for _, line := range strings.Split(sb.String(), "\n") {
+			cleaned := CleanText(line)
+			if cleaned != "" {
+				lines = append(lines, cleaned)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+
+	for _, tag := range []string{"article", "main"} {
+		if text := extractClean(findTag(doc, tag)); len(text) >= 150 {
+			return text
+		}
+	}
+	return extractClean(findTag(doc, "body"))
+}
+
+// ParseInstagramEmbedHTML extracts the full caption and primary flyer image URL from an Instagram embed/captioned page.
+func ParseInstagramEmbedHTML(htmlContent string) (caption string, imageURL string) {
+	doc, err := html.Parse(strings.NewReader(htmlContent))
+	if err != nil {
+		return "", ""
+	}
+
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			classVal := getAttr(n, "class")
+			if imageURL == "" && n.Data == "img" && strings.Contains(classVal, "EmbeddedMediaImage") {
+				imageURL = strings.TrimSpace(getAttr(n, "src"))
+			}
+			if caption == "" && n.Data == "div" && classVal == "Caption" {
+				caption = strings.TrimSpace(extractTextAndLinks(n))
+				return
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+
+	return caption, imageURL
 }

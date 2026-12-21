@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
-	"net/http"
 	"os"
 
 	"jobber/pkg/bot"
@@ -13,7 +11,9 @@ import (
 	"jobber/pkg/digest"
 	"jobber/pkg/gemini"
 	"jobber/pkg/httputil"
+	"jobber/pkg/mailer"
 	"jobber/pkg/scheduler"
+	"jobber/pkg/web"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -65,13 +65,25 @@ func main() {
 		log.Fatalf("Failed to initialize Digest Store: %v", err)
 	}
 
+	// Re-validate existing queued jobs against current admission rules (<= 1y, ASEAN, target stacks, blacklist)
+	if removed, err := store.PrunePending(func(j digest.QueuedJob) bool {
+		return crawler.ShouldAdmitQueuedJob(j, cfg.BlacklistedCompanies)
+	}); err != nil {
+		log.Printf("Warning: failed to prune existing queued jobs: %v", err)
+	} else if removed > 0 {
+		log.Printf("Pruned %d existing queued jobs that no longer match admission rules", removed)
+	}
+
 	// If cfg has OwnerChatID and store doesn't, register it
 	if cfg.OwnerChatID != 0 && store.GetOwnerChatID() == 0 {
 		_ = store.SetOwnerChatID(cfg.OwnerChatID)
 	}
 
+	// SMTP Mailer Service
+	mailSvc := mailer.NewSMTPMailer(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPass, cfg.DefaultSenderName)
+
 	// Crawler Runner
-	runner := crawler.NewRunner(cfg, httpClient, geminiSvc, store, historyFilePath)
+	runner := crawler.NewRunner(cfg, httpClient, geminiSvc, mailSvc, store, historyFilePath)
 
 	// Background Scheduler Service
 	schedulerSvc := scheduler.NewService(cfg, runner, store, tgBot)
@@ -81,8 +93,9 @@ func main() {
 	botHandler := bot.NewHandler(tgBot, cfg, geminiSvc, httpClient, store, runner, historyFilePath)
 	botHandler.RegisterCommands()
 
-	// Healthcheck HTTP Server
-	startHealthcheckServer()
+	// WebApp & Healthcheck HTTP Server
+	webServer := web.NewServer(store, tgBot.Self.UserName, os.Getenv("PORT"))
+	webServer.Start()
 
 	// Telegram updates loop
 	u := tgbotapi.NewUpdate(0)
@@ -117,22 +130,4 @@ func validateRequiredFiles(cfg *config.Config) {
 			log.Fatalf("Error: Berkas Portofolio Developer '%s' tidak ditemukan.", cfg.DevPortfolioPath)
 		}
 	}
-}
-
-func startHealthcheckServer() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
-	go func() {
-		http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusOK)
-			fmt.Fprintln(w, "Jobber Bot is online and running.")
-		})
-		log.Printf("Starting HTTP healthcheck server on port %s", port)
-		if err := http.ListenAndServe(":"+port, nil); err != nil {
-			log.Printf("Error running healthcheck server: %v", err)
-		}
-	}()
 }

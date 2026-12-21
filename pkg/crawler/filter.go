@@ -3,6 +3,15 @@ package crawler
 import (
 	"regexp"
 	"strings"
+	"time"
+
+	"jobber/pkg/digest"
+	"jobber/pkg/gemini"
+)
+
+const (
+	// MaxPostAge rejects stale crawled posts older than 14 days (2 weeks) before AI inspection.
+	MaxPostAge = 14 * 24 * time.Hour
 )
 
 var (
@@ -34,19 +43,60 @@ var (
 		"barista", "coffee shop", "kedai kopi", "kitchen staff", "kitchen crew", "cook helper", "crew cafe", "cafe crew",
 	}
 
-	// Signals indicating an entry-level, junior, or <= 2 years role may also be present in the post
-	entryOrMidSignals = []string{
+	// Signals indicating an entry-level, junior, or <= 1 year role may also be present in the post
+	entryLevelSignals = []string{
 		"fresh graduate", "freshgrad", "fresh grad", "entry level", "entry-level",
 		"junior", "intern", "magang", "associate",
-		"1 tahun", "1 thn", "2 tahun", "2 thn", "1-2 tahun", "0-1 tahun", "0-2 tahun",
-		"1 year", "2 years", "1-2 years",
+		"0-1 tahun", "0-1 thn", "1 tahun", "1 thn",
+		"0-1 year", "0-1 years", "1 year",
 	}
 
-	// Matches explicit >= 3..15 years experience requirements (avoids age limits like 25/30/35 tahun)
-	highExpRegex = regexp.MustCompile(`(?i)\b(?:min(?:imal|\.)?\s*(?:pengalaman\s*)?(?:kerja\s*)?(?:[3-9]|1[0-5])\s*(?:\+|(?:-|s/?d|sampai)\s*\d+)?\s*(?:tahun|thn|years?|yrs?)|pengalaman\s*(?:kerja\s*)?(?:min(?:imal|\.)?\s*)?(?:[3-9]|1[0-5])\s*(?:\+|(?:-|s/?d|sampai)\s*\d+)?\s*(?:tahun|thn)|(?:[3-9]|1[0-5])\+\s*(?:tahun|thn|years?|yrs?)\s*(?:of\s+)?(?:pengalaman|experience)|at\s+least\s+(?:[3-9]|1[0-5])\s+years?)`)
+	// Matches explicit "> 1 year" phrasing separately so it cannot falsely trigger "1 tahun" / "1 year" entry signals
+	moreThanOneYearRegex = regexp.MustCompile(`(?i)\b(?:lebih\s+dari|more\s+than|over)\s+1\s*(?:tahun|thn|years?|yrs?)\b|>\s*1\s*(?:tahun|thn|years?|yrs?)\b`)
 
-	// Matches senior/leadership role titles on the headline line
-	seniorHeadlineRegex = regexp.MustCompile(`(?i)\b(?:senior|sr\.|tech\s+lead|team\s+lead|engineering\s+manager|principal|staff\s+engineer|head\s+of|vp\s+of)\b`)
+	// Matches explicit > 1 year (>= 2..15 years) experience requirements (avoids age limits like 25/30/35 tahun)
+	highExpRegex = regexp.MustCompile(`(?i)\b(?:min(?:imal|\.)?\s*(?:pengalaman\s*)?(?:kerja\s*)?(?:[2-9]|1[0-5])\s*(?:\+|(?:-|s/?d|sampai)\s*\d+)?\s*(?:tahun|thn|years?|yrs?)|pengalaman\s*(?:kerja\s*)?(?:min(?:imal|\.)?\s*)?(?:[2-9]|1[0-5])\s*(?:\+|(?:-|s/?d|sampai)\s*\d+)?\s*(?:tahun|thn|years?|yrs?)|(?:[2-9]|1[0-5])\s*\+?\s*(?:tahun|thn|years?|yrs?)\s*(?:of\s+)?(?:pengalaman|experience)|at\s+least\s+(?:[2-9]|1[0-5])\s+years?)`)
+
+	// Matches mid/senior/leadership role titles on the headline line
+	seniorHeadlineRegex = regexp.MustCompile(`(?i)\b(?:senior|sr\.|mid[\s-]?level|middle|tech\s+lead|team\s+lead|engineering\s+manager|principal|staff\s+engineer|architect|head\s+of|vp\s+of)\b`)
+
+	// Indonesia cities, regions, and timezone markers
+	indonesiaLocationSignals = []string{
+		"indonesia", "jakarta", "bandung", "surabaya", "yogyakarta", "jogja", "sleman", "bantul",
+		"bali", "denpasar", "semarang", "medan", "makassar", "tangerang", "bekasi", "depok",
+		"bogor", "malang", "solo", "surakarta", "palembang", "batam", "balikpapan", "samarinda",
+		"klaten", "magelang", "purwokerto", "cirebon", "karawang", "cikarang", "lampung",
+		"padang", "pekanbaru", "manado", "pontianak", "banjarmasin", "lombok", "mataram",
+		"jabodetabek", "wib", "wita", "wit",
+	}
+
+	// Explicit non-Indonesia countries, regions, major cities, and unambiguous foreign ccTLDs
+	nonIndonesiaLocationRegex = regexp.MustCompile(`(?i)\b(?:singapore|singapura|malaysia|kuala\s+lumpur|penang|johor|thailand|bangkok|vietnam|ho\s+chi\s+minh|hanoi|philippines|filipina|manila|cebu|brunei|cambodia|kamboja|phnom\s+penh|laos|myanmar|united\s+states|u\.s\.a\.?|usa|us\s+only|us-based|in\s+the\s+us|united\s+kingdom|uk\s+only|uk-based|in\s+the\s+uk|england|scotland|europe|eu\s+only|eu-based|emea|latam|north\s+america|canada|australia|new\s+zealand|india|pakistan|bangladesh|japan|south\s+korea|china|hong\s+kong|taiwan|germany|france|netherlands|spain|italy|poland|sweden|switzerland|ireland|dubai|uae|united\s+arab\s+emirates|saudi\s+arabia|qatar|brazil|mexico|nigeria|south\s+africa|london|new\s+york|san\s+francisco|los\s+angeles|seattle|austin|chicago|boston|toronto|vancouver|sydney|melbourne|berlin|amsterdam|paris|dublin|bangalore|bengaluru|mumbai|hyderabad|pune|delhi|tokyo|seoul)\b|\.(?:co\.uk|org\.uk|com\.au|com\.sg|com\.my)\b`)
+
+	// Strict non-Indonesia ccTLD check for email/URL destinations (outside SG/MY)
+	nonIndonesiaCCDomainRegex = regexp.MustCompile(`(?i)\.(?:co\.uk|org\.uk|gov\.uk|com\.au|net\.au|co\.th|com\.vn|com\.ph)\b`)
+
+	// Singapore/Malaysia markers (allowed ONLY when the role is Remote)
+	mySgLocationSignals = []string{
+		"singapore", "singapura", "malaysia", "kuala lumpur", "penang", "johor",
+	}
+
+	remoteWorkSignals = []string{
+		"remote", "wfh", "work from home",
+	}
+
+	// Remote country-eligibility & work-authorization restrictions for non-Indonesia regions
+	countryEligibilityBlockRegex = regexp.MustCompile(`(?i)\b(?:(?:us|u\.s\.|uk|u\.k\.|eu|canada|canadian|australian?|european|singapore(?:an)?|malaysian?)\s+(?:residents?|citizens?|pr|applicants?|candidates?)\s+only|must\s+(?:be\s+)?(?:based|located|reside|living)\s+in\s+(?:the\s+)?(?:us|u\.s\.|usa|united\s+states|uk|united\s+kingdom|eu|europe|canada|australia|singapore|malaysia)|(?:authorized|eligible)\s+to\s+work\s+in\s+(?:the\s+)?(?:us|u\.s\.|usa|united\s+states|uk|united\s+kingdom|eu|europe|canada|australia)|remotely\s+(?:anywhere\s+)?(?:in|within)\s+(?:the\s+)?(?:us|u\.s\.|usa|united\s+states|uk|united\s+kingdom|eu|europe|canada|australia)|(?:us|est|pst|cet|emea|european)\s+time\s*zones?\s+only)\b`)
+
+	// Tech stacks outside the applicant's CV (C#/.NET, Java/Spring, Ruby/Rails, SAP/Odoo/Salesforce, C++/Swift/COBOL/Delphi)
+	excludedStackRegex = regexp.MustCompile(`(?i)(?:^|[\s,/(;])(?:c#|asp\.net(?:\s+core)?|\.net(?:\s+core|\s+framework)?|vb\.net|blazor|spring\s*boot|spring\s*framework|ruby\s+on\s+rails|c\+\+|objective-c)(?:$|[\s,/);.])|\b(?:java|rails|sap|abap|salesforce|odoo|cobol|delphi|swift)\b`)
+
+	// Applicant's own tech stack keywords (used to avoid pre-AI rejection of multi-role posts)
+	targetStackKeywords = []string{
+		"laravel", "php", "svelte", "react", "next.js", "nextjs",
+		"typescript", "javascript", "node.js", "nodejs",
+		"python", "fastapi", "golang", "solidity", "foundry", "web3", "blockchain",
+	}
 
 	whitespaceRegex = regexp.MustCompile(`\s+`)
 )
@@ -56,8 +106,8 @@ func CleanText(s string) string {
 	return strings.TrimSpace(whitespaceRegex.ReplaceAllString(s, " "))
 }
 
-func hasEntryOrMidSignal(lowered string) bool {
-	for _, sig := range entryOrMidSignals {
+func hasEntryLevelSignal(lowered string) bool {
+	for _, sig := range entryLevelSignals {
 		if strings.Contains(lowered, sig) {
 			return true
 		}
@@ -66,19 +116,92 @@ func hasEntryOrMidSignal(lowered string) bool {
 }
 
 func isExcludedBySeniority(trimmedText, lowered string) bool {
-	if hasEntryOrMidSignal(lowered) {
+	cleanedForEntry := moreThanOneYearRegex.ReplaceAllString(lowered, "")
+	if hasEntryLevelSignal(cleanedForEntry) {
 		return false
 	}
-	if highExpRegex.MatchString(lowered) {
+	if moreThanOneYearRegex.MatchString(lowered) || highExpRegex.MatchString(lowered) {
 		return true
 	}
 	headline := strings.SplitN(trimmedText, "\n", 2)[0]
 	return seniorHeadlineRegex.MatchString(headline)
 }
 
+func hasAnySignal(lowered string, signals []string) bool {
+	for _, sig := range signals {
+		if strings.Contains(lowered, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasIndonesiaLocationSignal(lowered string) bool {
+	return hasAnySignal(lowered, indonesiaLocationSignals)
+}
+
+func isAllowedMySgRemote(lowered string) bool {
+	return hasAnySignal(lowered, mySgLocationSignals) && hasAnySignal(lowered, remoteWorkSignals)
+}
+
+func isExcludedByLocation(lowered string) bool {
+	if countryEligibilityBlockRegex.MatchString(lowered) {
+		return true
+	}
+	if hasIndonesiaLocationSignal(lowered) {
+		return false
+	}
+	if isAllowedMySgRemote(lowered) {
+		return false
+	}
+	return nonIndonesiaLocationRegex.MatchString(lowered)
+}
+
+func hasNegativeRole(lowered string) bool {
+	for _, neg := range negativeKeywords {
+		if strings.Contains(lowered, neg) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTargetStack(lowered string) bool {
+	for _, kw := range targetStackKeywords {
+		if strings.Contains(lowered, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchesBlacklist reports whether any blacklisted company or domain token appears in the given texts.
+func MatchesBlacklist(blacklist []string, texts ...string) bool {
+	if len(blacklist) == 0 {
+		return false
+	}
+	for _, raw := range texts {
+		lowered := strings.ToLower(raw)
+		if lowered == "" {
+			continue
+		}
+		for _, entry := range blacklist {
+			token := strings.ToLower(strings.TrimSpace(entry))
+			if token != "" && strings.Contains(lowered, token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ShouldInspectPost evaluates whether a post should be analyzed by Gemini.
-// Returns false to quickly filter out irrelevant or clearly negative posts, saving AI quota.
+// Returns false to quickly filter out stale, non-ASEAN, overly senior, or irrelevant posts, saving AI quota.
 func ShouldInspectPost(post RawPost) bool {
+	if !post.PublishedAt.IsZero() && time.Since(post.PublishedAt) > MaxPostAge {
+		return false
+	}
+
 	trimmedText := strings.TrimSpace(post.Text)
 
 	// Many telegram job channels post pure flyer images without captions.
@@ -97,6 +220,22 @@ func ShouldInspectPost(post RawPost) bool {
 		return false
 	}
 
+	if isExcludedByLocation(lowered) {
+		return false
+	}
+
+	// Absolute negative veto on the headline line (e.g. "DevOps Software Engineer" or "C# Developer")
+	headlineLower := strings.ToLower(strings.SplitN(trimmedText, "\n", 2)[0])
+	if hasNegativeRole(headlineLower) || excludedStackRegex.MatchString(headlineLower) {
+		return false
+	}
+
+	// Reject excluded stack pre-AI unless it's a multi-role post mentioning a target stack (post-AI gate still enforces strictly)
+	isMultiLine := strings.Contains(trimmedText, "\n")
+	if excludedStackRegex.MatchString(lowered) && (!isMultiLine || !hasTargetStack(lowered)) {
+		return false
+	}
+
 	hasPositive := false
 	for _, pos := range positiveKeywords {
 		if strings.Contains(lowered, pos) {
@@ -105,13 +244,7 @@ func ShouldInspectPost(post RawPost) bool {
 		}
 	}
 
-	hasNegative := false
-	for _, neg := range negativeKeywords {
-		if strings.Contains(lowered, neg) {
-			hasNegative = true
-			break
-		}
-	}
+	hasNegative := hasNegativeRole(lowered)
 
 	// If it has explicitly negative professions and no positive keywords, discard immediately
 	if hasNegative && !hasPositive {
@@ -119,14 +252,61 @@ func ShouldInspectPost(post RawPost) bool {
 	}
 
 	// If positive keyword matches, inspect
-	if hasPositive {
-		return true
+	return hasPositive
+}
+
+// ShouldAdmitDiscoveredJob acts as a deterministic post-AI admission gate before saving to the digest store.
+// Catches AI false positives for seniority (> 1 year), excluded roles, non-ASEAN locations/domains, and blacklisted companies.
+func ShouldAdmitDiscoveredJob(job *gemini.DiscoveredJob, blacklist []string) (bool, string) {
+	if job == nil || !job.IsJobAd || !job.IsRelevant || job.ApplyType == gemini.ApplyTypeNone {
+		return false, "irrelevant"
 	}
 
-	// If it has an image and mentions hiring/loker/lowongan, inspect
-	if post.ImageURL != "" && (strings.Contains(lowered, "loker") || strings.Contains(lowered, "lowongan") || strings.Contains(lowered, "hiring") || strings.Contains(lowered, "rekrutmen")) {
-		return true
+	if MatchesBlacklist(blacklist, job.Company, job.Destination) {
+		return false, "blacklisted"
 	}
 
-	return false
+	posLower := strings.ToLower(strings.TrimSpace(job.Position))
+	if hasNegativeRole(posLower) {
+		return false, "excluded_role"
+	}
+	if seniorHeadlineRegex.MatchString(job.Position) && !hasEntryLevelSignal(posLower) {
+		return false, "seniority_title"
+	}
+
+	expText := strings.ToLower(strings.TrimSpace(job.Position + "\n" + job.Notes))
+	cleanedExp := moreThanOneYearRegex.ReplaceAllString(expText, "")
+	if (moreThanOneYearRegex.MatchString(expText) || highExpRegex.MatchString(expText)) && !hasEntryLevelSignal(cleanedExp) {
+		return false, "experience_gt_1y"
+	}
+
+	if nonIndonesiaCCDomainRegex.MatchString(job.Destination) {
+		return false, "non_indonesia_domain"
+	}
+
+	if excludedStackRegex.MatchString(job.Position + "\n" + job.Notes) {
+		return false, "excluded_stack"
+	}
+
+	locText := strings.ToLower(strings.TrimSpace(job.Notes + "\n" + job.Destination))
+	if isExcludedByLocation(locText) {
+		return false, "non_indonesia_location"
+	}
+
+	return true, ""
+}
+
+// ShouldAdmitQueuedJob re-validates an already-persisted QueuedJob against current admission rules.
+func ShouldAdmitQueuedJob(job digest.QueuedJob, blacklist []string) bool {
+	admitted, _ := ShouldAdmitDiscoveredJob(&gemini.DiscoveredJob{
+		IsJobAd:     true,
+		IsRelevant:  true,
+		Category:    job.Category,
+		ApplyType:   job.ApplyType,
+		Company:     job.Company,
+		Position:    job.Position,
+		Destination: job.Destination,
+		Notes:       job.Notes,
+	}, blacklist)
+	return admitted
 }
