@@ -43,6 +43,37 @@ func TestHistoryDuplicateCheck(t *testing.T) {
 	}
 }
 
+func TestHasRecentEmail(t *testing.T) {
+	now := time.Now()
+	entries := []Entry{
+		{
+			Company:   "Amartek",
+			Position:  "Vue.js Frontend Developer",
+			Email:     "ashila.khalda@amartek.id",
+			AppliedAt: now.Add(-2 * 24 * time.Hour),
+		},
+		{
+			Company:   "Old Corp",
+			Position:  "Backend Developer",
+			Email:     "hr@oldcorp.id",
+			AppliedAt: now.Add(-45 * 24 * time.Hour),
+		},
+	}
+
+	if !HasRecentEmail(entries, "ASHILA.KHALDA@amartek.id", RecentEmailCooldown) {
+		t.Error("expected recent email within 30d window to be blocked")
+	}
+	if HasRecentEmail(entries, "hr@oldcorp.id", RecentEmailCooldown) {
+		t.Error("expected email older than 30d window to be allowed")
+	}
+	if !HasRecentEmail(entries, "hr@oldcorp.id", 0) {
+		t.Error("expected non-positive window to match regardless of age")
+	}
+	if HasRecentEmail(entries, "new@company.id", RecentEmailCooldown) {
+		t.Error("expected unseen email to return false")
+	}
+}
+
 func TestLoadAndSaveHistory(t *testing.T) {
 	tempDir, err := os.MkdirTemp("", "jobber_history_test")
 	if err != nil {

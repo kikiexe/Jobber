@@ -291,7 +291,7 @@ func (r *Runner) Run(ctx context.Context) (*ScanSummary, error) {
 			}
 
 			_, hasDupContact := history.CheckDuplicate(histEntries, "", targetEmail, discovered.Position)
-			if hasDupContact {
+			if hasDupContact || history.HasRecentEmail(histEntries, targetEmail, history.RecentEmailCooldown) {
 				continue
 			}
 
@@ -379,7 +379,7 @@ func (r *Runner) AutoApplyQueuedEmailJobs(ctx context.Context) (*AutoApplyBatchR
 		}
 
 		_, hasDupContact := history.CheckDuplicate(histEntries, "", targetEmail, job.Position)
-		if hasDupContact {
+		if hasDupContact || history.HasRecentEmail(histEntries, targetEmail, history.RecentEmailCooldown) {
 			_ = r.store.RemoveJobByID(job.ID)
 			result.SkippedDuplicate++
 			continue

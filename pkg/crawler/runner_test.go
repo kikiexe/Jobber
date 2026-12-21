@@ -317,10 +317,11 @@ func TestRunnerAutoApplyQueuedEmailJobs(t *testing.T) {
 		t.Fatalf("seed history: %v", err)
 	}
 
-	// Queue 3 email jobs: 1 valid, 1 duplicate of history, 1 invalid email + 1 link job (must remain untouched)
+	// Queue 4 email jobs: 1 valid, 1 exact duplicate of history, 1 same-email different-title duplicate, 1 invalid email + 1 link job (must remain untouched)
 	jobs := []digest.QueuedJob{
 		{ID: "j1", Category: "DEV", ApplyType: gemini.ApplyTypeEmail, Company: "PT Baru", Position: "Junior Fullstack", Destination: "hr@baru.co.id"},
 		{ID: "j2", Category: "DEV", ApplyType: gemini.ApplyTypeEmail, Company: "PT Lama", Position: "Junior Backend", Destination: "old@lama.id"},
+		{ID: "j2b", Category: "DEV", ApplyType: gemini.ApplyTypeEmail, Company: "PT Lama", Position: "Web Developer Fullstack", Destination: "old@lama.id"},
 		{ID: "j3", Category: "DEV", ApplyType: gemini.ApplyTypeEmail, Company: "PT Typo", Position: "Frontend Dev", Destination: "not-an-email"},
 		{ID: "j4", Category: "DEV", ApplyType: gemini.ApplyTypeLink, Company: "PT Portal", Position: "Web Dev", Destination: "https://portal.example.com"},
 	}
@@ -335,14 +336,14 @@ func TestRunnerAutoApplyQueuedEmailJobs(t *testing.T) {
 		t.Fatalf("AutoApplyQueuedEmailJobs error: %v", err)
 	}
 
-	if res.TotalQueued != 3 {
-		t.Errorf("expected TotalQueued=3, got %d", res.TotalQueued)
+	if res.TotalQueued != 4 {
+		t.Errorf("expected TotalQueued=4, got %d", res.TotalQueued)
 	}
 	if len(res.Sent) != 1 || res.Sent[0].Email != "hr@baru.co.id" {
 		t.Errorf("expected 1 sent email to hr@baru.co.id, got %+v", res.Sent)
 	}
-	if res.SkippedDuplicate != 1 {
-		t.Errorf("expected SkippedDuplicate=1, got %d", res.SkippedDuplicate)
+	if res.SkippedDuplicate != 2 {
+		t.Errorf("expected SkippedDuplicate=2, got %d", res.SkippedDuplicate)
 	}
 	if len(res.Failed) != 1 || res.Failed[0].Company != "PT Typo" {
 		t.Errorf("expected 1 failure for PT Typo, got %+v", res.Failed)

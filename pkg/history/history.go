@@ -13,6 +13,12 @@ import (
 
 var fileMu sync.Mutex
 
+const (
+	// RecentEmailCooldown prevents auto-sending multiple applications to the same HR email
+	// within 30 days even when job titles vary slightly across postings.
+	RecentEmailCooldown = 30 * 24 * time.Hour
+)
+
 type Entry struct {
 	ImageHash string    `json:"image_hash"`
 	Company   string    `json:"company"`
@@ -115,6 +121,25 @@ func CheckDuplicate(entries []Entry, imageHash string, email string, position st
 		}
 	}
 	return hasImage, hasContact
+}
+
+// HasRecentEmail reports whether an application was already sent to email within the given window.
+// A non-positive window checks across all recorded history regardless of age.
+func HasRecentEmail(entries []Entry, email string, window time.Duration) bool {
+	cleanEmail := strings.ToLower(strings.TrimSpace(email))
+	if cleanEmail == "" {
+		return false
+	}
+	now := time.Now()
+	for _, entry := range entries {
+		if strings.ToLower(strings.TrimSpace(entry.Email)) != cleanEmail {
+			continue
+		}
+		if window <= 0 || entry.AppliedAt.IsZero() || now.Sub(entry.AppliedAt) <= window {
+			return true
+		}
+	}
+	return false
 }
 
 // AddEntry records a new transaction in the history database file.
