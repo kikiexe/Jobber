@@ -51,21 +51,43 @@
       -webkit-tap-highlight-color: transparent;
     }
 
+    html,
     body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background-color: var(--canvas);
+    }
+
+    body {
+      position: fixed;
+      inset: 0;
+      height: var(--app-height, 100dvh);
+      display: flex;
+      flex-direction: column;
       font-family: var(--font-ui);
       font-size: 16px;
       font-weight: 400;
       line-height: 1.5;
-      background-color: var(--canvas);
       color: var(--ink);
-      padding-bottom: 48px;
       -webkit-font-smoothing: antialiased;
+    }
+
+    /* Dedicated bounded scroll area (prevents Telegram WebView overscroll into blank canvas) */
+    .app-scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior-y: contain;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
     }
 
     /* Top Nav Bar */
     .nav-bar {
-      position: sticky;
-      top: 0;
+      flex-shrink: 0;
       z-index: 50;
       background: var(--canvas);
       border-bottom: 1px solid var(--hairline);
@@ -636,9 +658,11 @@
     /* Toast */
     .toast-box {
       position: fixed;
-      bottom: 20px;
+      bottom: calc(20px + env(safe-area-inset-bottom, 0px));
       left: 50%;
-      transform: translateX(-50%) translateY(96px);
+      transform: translateX(-50%) translateY(16px);
+      opacity: 0;
+      visibility: hidden;
       background: var(--surface-dark);
       color: var(--on-dark);
       border: 1px solid var(--divider-dark);
@@ -647,7 +671,7 @@
       font-family: var(--font-ui);
       font-size: 14px;
       font-weight: 600;
-      transition: transform 0.2s ease-out;
+      transition: transform 0.2s ease-out, opacity 0.2s ease-out, visibility 0.2s ease-out;
       z-index: 999;
       pointer-events: none;
       white-space: nowrap;
@@ -658,6 +682,8 @@
 
     .toast-box.visible {
       transform: translateX(-50%) translateY(0);
+      opacity: 1;
+      visibility: visible;
     }
 
     @media (max-width: 480px) {
@@ -694,7 +720,8 @@
     </div>
   </nav>
 
-  <div class="container">
+  <div id="appScroll" class="app-scroll">
+    <div class="container">
     <header class="editorial-header">
       <h1 class="page-title">Antrean Lowongan</h1>
       <div class="page-subtitle">
@@ -743,6 +770,7 @@
       <div class="state-title">Tidak Ada Lowongan</div>
       <div id="emptyMessage" class="state-desc">Tidak ada entri yang cocok dengan kriteria pencarian saat ini.</div>
     </div>
+    </div>
   </div>
 
   <div id="toastNotification" class="toast-box" role="status" aria-live="polite">Aksi tercatat</div>
@@ -750,16 +778,38 @@
   <script>
     const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 
+    function syncAppViewportHeight() {
+      const stableH = tg && tg.viewportStableHeight ? tg.viewportStableHeight : window.innerHeight;
+      if (stableH > 0) {
+        document.documentElement.style.setProperty("--app-height", `${Math.round(stableH)}px`);
+      }
+    }
+
+    function resetScrollTop() {
+      const scroller = document.getElementById("appScroll");
+      if (scroller) {
+        scroller.scrollTop = 0;
+      }
+    }
+
     if (tg) {
       tg.ready();
       tg.expand();
+      if (tg.disableVerticalSwipes) {
+        tg.disableVerticalSwipes();
+      }
       if (tg.setHeaderColor) {
         tg.setHeaderColor("#f9f7f3");
       }
       if (tg.setBackgroundColor) {
         tg.setBackgroundColor("#f9f7f3");
       }
+      if (tg.onEvent) {
+        tg.onEvent("viewportChanged", syncAppViewportHeight);
+      }
     }
+    syncAppViewportHeight();
+    window.addEventListener("resize", syncAppViewportHeight);
 
     const appState = {
       botUsername: "JobberFastBot",
@@ -831,6 +881,7 @@
       btnEmail.setAttribute("aria-selected", String(isEmail));
       btnManual.classList.toggle("active", !isEmail);
       btnManual.setAttribute("aria-selected", String(!isEmail));
+      resetScrollTop();
       renderCards();
     }
 
@@ -840,11 +891,13 @@
       document.querySelectorAll(".filter-btn").forEach(btn => {
         btn.classList.toggle("active", btn.dataset.cat === catName);
       });
+      resetScrollTop();
       renderCards();
     }
 
     function onSearchChange() {
       appState.query = document.getElementById("filterInput").value.trim().toLowerCase();
+      resetScrollTop();
       renderCards();
     }
 
