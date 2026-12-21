@@ -51,41 +51,26 @@
       -webkit-tap-highlight-color: transparent;
     }
 
-    html,
-    body {
-      height: 100%;
-      width: 100%;
-      overflow: hidden;
-      overscroll-behavior: none;
+    html {
       background-color: var(--canvas);
+      overscroll-behavior-y: none;
     }
 
     body {
-      display: flex;
-      flex-direction: column;
       font-family: var(--font-ui);
       font-size: 16px;
       font-weight: 400;
       line-height: 1.5;
+      background-color: var(--canvas);
       color: var(--ink);
-      -webkit-font-smoothing: antialiased;
-    }
-
-    /* Dedicated bounded scroll area */
-    .app-scroll {
-      flex: 1 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-      overflow-x: hidden;
-      overscroll-behavior-y: contain;
-      -webkit-overflow-scrolling: touch;
       padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+      overflow-x: hidden;
+      overscroll-behavior-y: none;
+      -webkit-font-smoothing: antialiased;
     }
 
     /* Top Nav Bar */
     .nav-bar {
-      flex-shrink: 0;
-      z-index: 50;
       background: var(--canvas);
       border-bottom: 1px solid var(--hairline);
     }
@@ -762,8 +747,7 @@
     </div>
   </nav>
 
-  <div id="appScroll" class="app-scroll">
-    <div class="container">
+  <div class="container">
     <header class="editorial-header">
       <h1 class="page-title">Antrean Lowongan</h1>
       <div class="page-subtitle">
@@ -818,7 +802,6 @@
       <div class="state-title">Tidak Ada Lowongan</div>
       <div id="emptyMessage" class="state-desc">Tidak ada entri yang cocok dengan kriteria pencarian saat ini.</div>
     </div>
-    </div>
   </div>
 
   <div id="toastNotification" class="toast-box" role="status" aria-live="polite">Aksi tercatat</div>
@@ -827,10 +810,7 @@
     const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 
     function resetScrollTop() {
-      const scroller = document.getElementById("appScroll");
-      if (scroller) {
-        scroller.scrollTop = 0;
-      }
+      window.scrollTo(0, 0);
     }
 
     if (tg) {
@@ -847,7 +827,8 @@
       }
     }
 
-    const PAGE_SIZE = 10;
+    // Keep each page strictly under WebKitGTK's 2048px compositor layer limit on Linux Telegram Desktop
+    const PAGE_SIZE = 4;
 
     const appState = {
       botUsername: "JobberFastBot",
