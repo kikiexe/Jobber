@@ -364,7 +364,7 @@ func (s *Service) AnalyzeDiscoveredPost(ctx context.Context, captionText string,
 			"apply_type":   {Type: genai.TypeString, Enum: []string{"EMAIL", "LINK", "NONE"}, Description: "EMAIL jika ada alamat email tujuan lamaran. LINK jika pendaftaran via tautan form/portal/QR. NONE jika hanya WhatsApp/tidak jelas."},
 			"company":      {Type: genai.TypeString, Description: "Nama perusahaan atau tempat usaha yang membuka lowongan."},
 			"position":     {Type: genai.TypeString, Description: "Nama posisi pekerjaan yang masuk target (tanpa menyertakan posisi lain yang tidak relevan)."},
-			"destination":  {Type: genai.TypeString, Description: "Alamat email bersih (contoh: hrd@company.com) jika EMAIL, atau URL form/pendaftaran jika LINK."},
+			"destination":  {Type: genai.TypeString, Description: "Alamat email nyata dan lengkap yang tertulis eksplisit di iklan jika EMAIL, atau URL form/pendaftaran jika LINK. DILARANG mengarang email contoh/placeholder atau mengambil email yang terpotong titik-titik."},
 			"subject_hint": {Type: genai.TypeString, Description: "Instruksi format subjek email khusus jika diminta di dalam iklan (kosongkan jika tidak ada)."},
 			"notes":        {Type: genai.TypeString, Description: "Ringkasan singkat 1 kalimat mencakup lokasi, sistem kerja (WFO/Remote), atau kualifikasi utama."},
 		},
@@ -399,10 +399,10 @@ Aturan Ekstraksi:
       - Jika satu pengumuman membuka beberapa posisi sekaligus, ekstrak HANYA posisi yang lolos syarat A, B, DAN C pada field position. Jika tidak ada satu pun yang memenuhi ketiganya, set is_relevant = false.
 3. category: "DEV" atau "FNB".
 4. apply_type & destination:
-   - Jika iklan mencantumkan alamat email pengiriman berkas lamaran, set apply_type = "EMAIL" dan destination = alamat email bersih.
-   - Jika ada email DAN link form/website, prioritaskan "EMAIL".
-   - Jika tidak ada email namun mencantumkan URL pendaftaran (Google Form, link web, bit.ly, tautan karir, atau URL yang ada di teks/poster), set apply_type = "LINK" dan destination = URL pendaftaran tersebut. Jika form langsung di halaman sumber, gunakan Source URL.
-   - Jika hanya menyertakan nomor WhatsApp tanpa email dan tanpa tautan form, set apply_type = "NONE" dan destination = "".
+   - Set apply_type = "EMAIL" HANYA jika iklan secara eksplisit menampilkan alamat email nyata yang LENGKAP (memiliki @ dan domain lengkap dengan TLD). DILARANG KERAS mengarang email contoh/placeholder (seperti hrd@company.com, recruitment@company.com, example.com) dan DILARANG mengisi email yang terpotong tanda "..." atau tanpa TLD (seperti "recruitment", "EMAIL", "user@perusahaan").
+   - Jika ada email lengkap DAN link form/website, prioritaskan "EMAIL".
+   - Jika tidak ada email yang lengkap dan valid namun mencantumkan URL pendaftaran (Google Form, link web, bit.ly, tautan karir, atau URL yang ada di teks/poster), set apply_type = "LINK" dan destination = URL pendaftaran tersebut. Jika form langsung di halaman sumber, gunakan Source URL.
+   - Jika hanya menyertakan nomor WhatsApp atau tidak ada email/tautan yang jelas, set apply_type = "NONE" dan destination = "".
 5. company & position: Ekstrak nama perusahaan dan nama posisi secara ringkas dan tepat.
 6. subject_hint: Tulis instruksi subjek khusus jika tertulis di postingan/poster (misalnya "Posisi - Nama"). Jika tidak ada, kosongkan.
 7. notes: Tulis ringkasan padat 1-2 kalimat yang jelas (tanpa titik-titik terpotong) mencakup stack/teknologi utama, syarat pengalaman (atau "Tanpa minimal tahun"), lokasi & sistem kerja (WFO/Hybrid/Remote), serta tanggung jawab/kualifikasi inti.`, today, sourceURL, captionText)

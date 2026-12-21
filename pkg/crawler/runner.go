@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/mail"
 	"os"
 	"strings"
 	"sync"
@@ -284,11 +283,12 @@ func (r *Runner) Run(ctx context.Context) (*ScanSummary, error) {
 
 		// Check duplicate with history.json and auto-apply when job accepts email
 		if discovered.ApplyType == gemini.ApplyTypeEmail {
-			targetEmail := discovered.Destination
-			if cleaned, ok := sanitizeEmailAddress(discovered.Destination); ok {
-				targetEmail = cleaned
-				discovered.Destination = cleaned
+			targetEmail, ok := sanitizeEmailAddress(discovered.Destination)
+			if !ok || isPlaceholderEmail(targetEmail) || isTruncatedEmailInText(targetEmail, post.Text) {
+				log.Printf("Skipping invalid/truncated email destination %q for post %s", discovered.Destination, post.ID)
+				continue
 			}
+			discovered.Destination = targetEmail
 
 			_, hasDupContact := history.CheckDuplicate(histEntries, "", targetEmail, discovered.Position)
 			if hasDupContact || history.HasRecentEmail(histEntries, targetEmail, history.RecentEmailCooldown) {
@@ -503,31 +503,6 @@ func (r *Runner) tryAutoApplyEmail(ctx context.Context, post RawPost, discovered
 		Email:    recipient,
 		Subject:  subject,
 	}, nil
-}
-
-// sanitizeEmailAddress trims common wrapper characters/prefixes and validates RFC 5322 address syntax.
-func sanitizeEmailAddress(raw string) (string, bool) {
-	cleaned := strings.TrimSpace(raw)
-	if len(cleaned) >= 7 && strings.EqualFold(cleaned[:7], "mailto:") {
-		cleaned = strings.TrimSpace(cleaned[7:])
-	}
-	cleaned = strings.TrimRight(cleaned, ".,;)")
-
-	addr, err := mail.ParseAddress(cleaned)
-	if err != nil {
-		return "", false
-	}
-
-	email := strings.TrimSpace(addr.Address)
-	parts := strings.Split(email, "@")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", false
-	}
-	domain := parts[1]
-	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.ContainsAny(email, " \t\r\n") {
-		return "", false
-	}
-	return email, true
 }
 
 func interleaveBatches(batches [][]RawPost) []RawPost {

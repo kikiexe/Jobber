@@ -357,3 +357,45 @@ func TestRunnerAutoApplyQueuedEmailJobs(t *testing.T) {
 		t.Errorf("expected link job j4 untouched, got %+v", remManual)
 	}
 }
+
+func TestShouldAdmitDiscoveredJob_EmailValidationAndPlaceholders(t *testing.T) {
+	cases := []struct {
+		name        string
+		destination string
+		wantAdmit   bool
+		wantReason  string
+	}{
+		{"empty email", "", false, "invalid_email"},
+		{"literal EMAIL", "EMAIL", false, "invalid_email"},
+		{"missing domain", "recruitment", false, "invalid_email"},
+		{"missing TLD", "ashila.khalda@amartek", false, "invalid_email"},
+		{"placeholder company.com", "recruitment@company.com", false, "placeholder_email"},
+		{"placeholder example.com", "hr@example.com", false, "placeholder_email"},
+		{"valid real email", "hrd@amanahcorp.co.id", true, ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			admitted, reason := ShouldAdmitDiscoveredJob(&gemini.DiscoveredJob{
+				IsJobAd:     true,
+				IsRelevant:  true,
+				Category:    "DEV",
+				ApplyType:   gemini.ApplyTypeEmail,
+				Company:     "PT Tech Indonesia",
+				Position:    "Junior Backend Developer",
+				Destination: tc.destination,
+				Notes:       "Golang, Jakarta, Fresh Graduate",
+			}, nil)
+			if admitted != tc.wantAdmit || reason != tc.wantReason {
+				t.Errorf("got (%v, %q), want (%v, %q)", admitted, reason, tc.wantAdmit, tc.wantReason)
+			}
+		})
+	}
+
+	if !isTruncatedEmailInText("Suriyanto@intikom.co", "Kirim CV ke Suriyanto@intikom.co... segera") {
+		t.Error("expected truncated email followed by ellipsis to be detected")
+	}
+	if isTruncatedEmailInText("career@lakukan.co.id", "Kirim CV ke career@lakukan.co.id sebelum Jumat") {
+		t.Error("expected complete email not to be flagged as truncated")
+	}
+}

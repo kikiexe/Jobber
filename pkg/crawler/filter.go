@@ -1,6 +1,7 @@
 package crawler
 
 import (
+	"net/mail"
 	"regexp"
 	"strings"
 	"time"
@@ -98,8 +99,65 @@ var (
 		"python", "fastapi", "golang", "solidity", "foundry", "web3", "blockchain",
 	}
 
+	// Known fake/placeholder domains occasionally hallucinated by LLMs
+	placeholderEmailDomains = map[string]struct{}{
+		"company.com":     {},
+		"example.com":     {},
+		"example.org":     {},
+		"example.net":     {},
+		"test.com":        {},
+		"domain.com":      {},
+		"email.com":       {},
+		"perusahaan.com":  {},
+		"placeholder.com": {},
+		"yoursite.com":    {},
+	}
+
 	whitespaceRegex = regexp.MustCompile(`\s+`)
 )
+
+// sanitizeEmailAddress trims common wrapper characters/prefixes and validates RFC 5322 address syntax.
+func sanitizeEmailAddress(raw string) (string, bool) {
+	cleaned := strings.TrimSpace(raw)
+	if len(cleaned) >= 7 && strings.EqualFold(cleaned[:7], "mailto:") {
+		cleaned = strings.TrimSpace(cleaned[7:])
+	}
+	cleaned = strings.TrimRight(cleaned, ".,;)")
+
+	addr, err := mail.ParseAddress(cleaned)
+	if err != nil {
+		return "", false
+	}
+
+	email := strings.TrimSpace(addr.Address)
+	parts := strings.Split(email, "@")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", false
+	}
+	domain := parts[1]
+	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.ContainsAny(email, " \t\r\n") {
+		return "", false
+	}
+	return email, true
+}
+
+func isPlaceholderEmail(email string) bool {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(email)), "@")
+	if len(parts) != 2 {
+		return false
+	}
+	_, blocked := placeholderEmailDomains[parts[1]]
+	return blocked
+}
+
+func isTruncatedEmailInText(email, rawText string) bool {
+	lowerEmail := strings.ToLower(strings.TrimSpace(email))
+	lowerText := strings.ToLower(rawText)
+	if lowerEmail == "" || lowerText == "" {
+		return false
+	}
+	return strings.Contains(lowerText, lowerEmail+"...") || strings.Contains(lowerText, lowerEmail+"…")
+}
 
 // CleanText normalizes whitespace in text.
 func CleanText(s string) string {
@@ -260,6 +318,16 @@ func ShouldInspectPost(post RawPost) bool {
 func ShouldAdmitDiscoveredJob(job *gemini.DiscoveredJob, blacklist []string) (bool, string) {
 	if job == nil || !job.IsJobAd || !job.IsRelevant || job.ApplyType == gemini.ApplyTypeNone {
 		return false, "irrelevant"
+	}
+
+	if job.ApplyType == gemini.ApplyTypeEmail {
+		cleaned, ok := sanitizeEmailAddress(job.Destination)
+		if !ok {
+			return false, "invalid_email"
+		}
+		if isPlaceholderEmail(cleaned) {
+			return false, "placeholder_email"
+		}
 	}
 
 	if MatchesBlacklist(blacklist, job.Company, job.Destination) {
