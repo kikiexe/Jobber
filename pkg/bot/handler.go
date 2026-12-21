@@ -77,6 +77,7 @@ func (h *Handler) RegisterCommands() {
 	cmdCfg := tgbotapi.NewSetMyCommands(
 		tgbotapi.BotCommand{Command: "start", Description: "Panduan dan status bot"},
 		tgbotapi.BotCommand{Command: "scan", Description: "Pindai lowongan kerja terbaru sekarang"},
+		tgbotapi.BotCommand{Command: "applyall", Description: "Kirim email otomatis semua loker email di antrean"},
 		tgbotapi.BotCommand{Command: "digest", Description: "Buka ringkasan dan dashboard lowongan"},
 		tgbotapi.BotCommand{Command: "dismiss", Description: "Bersihkan daftar antrean lowongan"},
 		tgbotapi.BotCommand{Command: "edit", Description: "Sunting email, subjek, atau draf lamaran"},
@@ -190,6 +191,7 @@ Fitur yang tersedia:
 
 Daftar Perintah:
 - /scan : Memulai pemindaian sumber lowongan sekarang secara mandiri
+- /applyall : Mengirim email otomatis ke semua lowongan email yang masih di antrean
 - /digest : Menampilkan ringkasan dan tombol Mini App lowongan
 - /apply_<ID> : Membuat draf email lamaran untuk lowongan tertentu
 - /dismiss : Membersihkan daftar antrean lowongan saat ini
@@ -200,6 +202,10 @@ Daftar Perintah:
 
 		case "scan":
 			go h.runManualScan(ctx, chatID)
+			return
+
+		case "applyall":
+			go h.runApplyAll(ctx, chatID)
 			return
 
 		case "digest":
@@ -566,6 +572,47 @@ func (h *Handler) runManualScan(ctx context.Context, chatID int64) {
 	h.bot.Send(tgbotapi.NewMessage(chatID, sb.String()))
 
 	h.showDigest(chatID)
+}
+
+func (h *Handler) runApplyAll(ctx context.Context, chatID int64) {
+	queued := h.store.GetEmailJobs()
+	if len(queued) == 0 {
+		h.bot.Send(tgbotapi.NewMessage(chatID, "Tidak ada lowongan jalur email di antrean saat ini."))
+		return
+	}
+
+	statusMsg, _ := h.bot.Send(tgbotapi.NewMessage(chatID, fmt.Sprintf("Memproses pengiriman email otomatis untuk %d lowongan di antrean... Mohon tunggu.", len(queued))))
+
+	res, err := h.runner.AutoApplyQueuedEmailJobs(ctx)
+	if err != nil {
+		if errors.Is(err, crawler.ErrScanInProgress) {
+			h.updateStatus(chatID, statusMsg.MessageID, "Proses pemindaian atau pengiriman sedang berjalan di latar belakang. Coba lagi setelah selesai.")
+			return
+		}
+		h.updateStatus(chatID, statusMsg.MessageID, fmt.Sprintf("Proses /applyall terhenti: %v", err))
+		return
+	}
+
+	h.bot.Send(tgbotapi.NewDeleteMessage(chatID, statusMsg.MessageID))
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("APPLY ALL SELESAI\nTotal antrean email: %d\nBerhasil terkirim: %d\nDilewati (sudah pernah dilamar): %d\nGagal (tetap di antrean): %d",
+		res.TotalQueued, len(res.Sent), res.SkippedDuplicate, len(res.Failed)))
+
+	if len(res.Sent) > 0 {
+		sb.WriteString("\n\nDaftar email terkirim:")
+		for i, job := range res.Sent {
+			sb.WriteString(fmt.Sprintf("\n%d. %s - %s (%s)", i+1, job.Position, job.Company, job.Email))
+		}
+	}
+	if len(res.Failed) > 0 {
+		sb.WriteString("\n\nGagal dikirim:")
+		for i, fail := range res.Failed {
+			sb.WriteString(fmt.Sprintf("\n%d. %s - %s (%s): %s", i+1, fail.Position, fail.Company, fail.Email, fail.Reason))
+		}
+	}
+
+	h.bot.Send(tgbotapi.NewMessage(chatID, sb.String()))
 }
 
 func (h *Handler) showDigest(chatID int64) {

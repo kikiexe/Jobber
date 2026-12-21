@@ -301,3 +301,58 @@ func TestSanitizeEmailAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerAutoApplyQueuedEmailJobs(t *testing.T) {
+	analyzer := &stubAnalyzer{
+		draft: &gemini.ApplicationDraft{
+			Subject:    "Berkas Lamaran - Putra",
+			EmailDraft: "Dengan hormat,\n\nTerlampir CV saya.",
+		},
+	}
+	mailSvc := &stubMailer{}
+	runner, store, historyPath := newTestRunnerSetup(t, true, nil, analyzer, mailSvc)
+
+	// Pre-populate history with one already-applied role
+	if err := history.AddEntry(historyPath, "PT Lama", "Junior Backend", "old@lama.id", ""); err != nil {
+		t.Fatalf("seed history: %v", err)
+	}
+
+	// Queue 3 email jobs: 1 valid, 1 duplicate of history, 1 invalid email + 1 link job (must remain untouched)
+	jobs := []digest.QueuedJob{
+		{ID: "j1", Category: "DEV", ApplyType: gemini.ApplyTypeEmail, Company: "PT Baru", Position: "Junior Fullstack", Destination: "hr@baru.co.id"},
+		{ID: "j2", Category: "DEV", ApplyType: gemini.ApplyTypeEmail, Company: "PT Lama", Position: "Junior Backend", Destination: "old@lama.id"},
+		{ID: "j3", Category: "DEV", ApplyType: gemini.ApplyTypeEmail, Company: "PT Typo", Position: "Frontend Dev", Destination: "not-an-email"},
+		{ID: "j4", Category: "DEV", ApplyType: gemini.ApplyTypeLink, Company: "PT Portal", Position: "Web Dev", Destination: "https://portal.example.com"},
+	}
+	for _, j := range jobs {
+		if _, err := store.AddJob(j); err != nil {
+			t.Fatalf("add job %s: %v", j.ID, err)
+		}
+	}
+
+	res, err := runner.AutoApplyQueuedEmailJobs(context.Background())
+	if err != nil {
+		t.Fatalf("AutoApplyQueuedEmailJobs error: %v", err)
+	}
+
+	if res.TotalQueued != 3 {
+		t.Errorf("expected TotalQueued=3, got %d", res.TotalQueued)
+	}
+	if len(res.Sent) != 1 || res.Sent[0].Email != "hr@baru.co.id" {
+		t.Errorf("expected 1 sent email to hr@baru.co.id, got %+v", res.Sent)
+	}
+	if res.SkippedDuplicate != 1 {
+		t.Errorf("expected SkippedDuplicate=1, got %d", res.SkippedDuplicate)
+	}
+	if len(res.Failed) != 1 || res.Failed[0].Company != "PT Typo" {
+		t.Errorf("expected 1 failure for PT Typo, got %+v", res.Failed)
+	}
+
+	// Store should retain only the failed email job (j3) and the untouched link job (j4)
+	if remEmail := store.GetEmailJobs(); len(remEmail) != 1 || remEmail[0].ID != "j3" {
+		t.Errorf("expected only failed j3 left in email queue, got %+v", remEmail)
+	}
+	if remManual := store.GetManualJobs(); len(remManual) != 1 || remManual[0].ID != "j4" {
+		t.Errorf("expected link job j4 untouched, got %+v", remManual)
+	}
+}

@@ -112,6 +112,20 @@ type AutoAppliedJob struct {
 	Subject  string
 }
 
+type AutoApplyFailure struct {
+	Company  string
+	Position string
+	Email    string
+	Reason   string
+}
+
+type AutoApplyBatchResult struct {
+	TotalQueued      int
+	Sent             []AutoAppliedJob
+	SkippedDuplicate int
+	Failed           []AutoApplyFailure
+}
+
 type ScanSummary struct {
 	TotalFetched    int
 	InspectedPosts  int
@@ -329,6 +343,93 @@ func (r *Runner) Run(ctx context.Context) (*ScanSummary, error) {
 	}
 
 	return summary, nil
+}
+
+// AutoApplyQueuedEmailJobs sends applications for all currently queued EMAIL jobs in the digest store.
+func (r *Runner) AutoApplyQueuedEmailJobs(ctx context.Context) (*AutoApplyBatchResult, error) {
+	if r.mailSvc == nil {
+		return nil, errors.New("layanan SMTP mailer belum diinisialisasi")
+	}
+	if !r.runMu.TryLock() {
+		return nil, ErrScanInProgress
+	}
+	defer r.runMu.Unlock()
+
+	emailJobs := r.store.GetEmailJobs()
+	result := &AutoApplyBatchResult{
+		TotalQueued: len(emailJobs),
+	}
+	if len(emailJobs) == 0 {
+		return result, nil
+	}
+
+	histEntries, _ := history.LoadHistory(r.historyPath)
+	cvCache := &cvSummaryCache{}
+
+	for _, job := range emailJobs {
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		default:
+		}
+
+		targetEmail := job.Destination
+		if cleaned, ok := sanitizeEmailAddress(job.Destination); ok {
+			targetEmail = cleaned
+		}
+
+		_, hasDupContact := history.CheckDuplicate(histEntries, "", targetEmail, job.Position)
+		if hasDupContact {
+			_ = r.store.RemoveJobByID(job.ID)
+			result.SkippedDuplicate++
+			continue
+		}
+
+		post := RawPost{
+			ID:         job.ID,
+			SourceName: job.SourceName,
+			SourceURL:  job.SourceURL,
+			Text:       job.RawText,
+		}
+		discovered := &gemini.DiscoveredJob{
+			IsJobAd:     true,
+			IsRelevant:  true,
+			Category:    job.Category,
+			ApplyType:   job.ApplyType,
+			Company:     job.Company,
+			Position:    job.Position,
+			Destination: targetEmail,
+			SubjectHint: job.SubjectHint,
+			Notes:       job.Notes,
+		}
+
+		applied, err := r.tryAutoApplyEmail(ctx, post, discovered, "", cvCache)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return result, err
+			}
+			log.Printf("ApplyAll failed for %s (%s) to %s: %v", job.Position, job.Company, targetEmail, err)
+			result.Failed = append(result.Failed, AutoApplyFailure{
+				Company:  job.Company,
+				Position: job.Position,
+				Email:    targetEmail,
+				Reason:   err.Error(),
+			})
+			continue
+		}
+
+		_ = r.store.RemoveJobByID(job.ID)
+		histEntries = append(histEntries, history.Entry{
+			Company:   applied.Company,
+			Position:  applied.Position,
+			Email:     applied.Email,
+			AppliedAt: time.Now(),
+		})
+		result.Sent = append(result.Sent, applied)
+		log.Printf("ApplyAll sent email: %s at %s -> %s", applied.Position, applied.Company, applied.Email)
+	}
+
+	return result, nil
 }
 
 func (r *Runner) loadCVSummaries(cache *cvSummaryCache) (string, string, error) {
