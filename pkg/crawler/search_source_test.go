@@ -114,3 +114,32 @@ func TestExtractWebPageText(t *testing.T) {
 		t.Errorf("expected nav/script/footer stripped, got: %s", got)
 	}
 }
+
+func TestBuildPortalRSSFeedTargets_SkipsMultiWordGooglePhrases(t *testing.T) {
+	targets := buildPortalRSSFeedTargets([]string{
+		"lowongan fullstack developer indonesia kirim cv email",
+		"site:instagram.com/hiresflow",
+	})
+	if len(targets) == 0 {
+		t.Fatal("expected fallback to defaultPortalRSSKeywords + main feeds")
+	}
+	for _, target := range targets {
+		if strings.Contains(target.url, "kirim+cv") || strings.Contains(target.url, "instagram.com") {
+			t.Errorf("multi-word/dork query leaked into portal RSS target: %s", target.url)
+		}
+	}
+
+	hasMainDisnakerja := false
+	hasDeveloper := false
+	for _, target := range targets {
+		if target.url == "https://www.disnakerja.com/feed/" {
+			hasMainDisnakerja = true
+		}
+		if strings.Contains(target.url, "s=developer") {
+			hasDeveloper = true
+		}
+	}
+	if !hasMainDisnakerja || !hasDeveloper {
+		t.Errorf("expected main feed and default keyword targets, got %+v", targets)
+	}
+}

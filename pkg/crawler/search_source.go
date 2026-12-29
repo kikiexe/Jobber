@@ -88,11 +88,26 @@ func (s *SearchEngineSource) fetchAllSerper(ctx context.Context) ([]RawPost, err
 		posts, err := s.fetchSerper(ctx, trimmed)
 		if err != nil {
 			log.Printf("Serper search failed for query %q: %v", trimmed, err)
+			if isSerperQuotaOrAuthError(err) {
+				log.Printf("Serper quota/auth exhausted; stopping further Serper calls for this cycle")
+				break
+			}
 			continue
 		}
 		allPosts = append(allPosts, posts...)
 	}
 	return allPosts, nil
+}
+
+func isSerperQuotaOrAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "status: 400") ||
+		strings.Contains(msg, "status: 401") ||
+		strings.Contains(msg, "status: 402") ||
+		strings.Contains(msg, "status: 403")
 }
 
 func (s *SearchEngineSource) fetchAllPortalRSS(ctx context.Context) ([]RawPost, error) {
@@ -146,8 +161,8 @@ func buildPortalRSSFeedTargets(configuredQueries []string) []rssTarget {
 			})
 			continue
 		}
-		// Skip Google Dork syntax operators in plain WordPress/Blogger RSS search mode
-		if strings.Contains(trimmed, "site:") || strings.Contains(trimmed, " OR ") {
+		// Skip Google Dork operators and long multi-word Google phrases (> 2 words) in WordPress/Blogger RSS search mode
+		if strings.Contains(trimmed, "site:") || strings.Contains(trimmed, " OR ") || len(strings.Fields(trimmed)) > 2 {
 			continue
 		}
 		plainKeywords = append(plainKeywords, trimmed)
@@ -161,19 +176,28 @@ func buildPortalRSSFeedTargets(configuredQueries []string) []rssTarget {
 		plainKeywords = defaultPortalRSSKeywords
 	}
 
-	targets := append([]rssTarget{}, customFeedTargets...)
+	seen := make(map[string]struct{})
+	var targets []rssTarget
+	addTarget := func(urlStr, label string) {
+		if _, exists := seen[urlStr]; exists {
+			return
+		}
+		seen[urlStr] = struct{}{}
+		targets = append(targets, rssTarget{url: urlStr, sourceLabel: label})
+	}
+
+	for _, ct := range customFeedTargets {
+		addTarget(ct.url, ct.sourceLabel)
+	}
+
+	// Include main latest feeds so fresh posts without exact keyword matches are still discovered
+	addTarget("https://www.disnakerja.com/feed/", "Portal Disnakerja")
+	addTarget("https://www.lokerblog.com/feeds/posts/default?alt=rss", "Portal LokerBlog")
+
 	for _, kw := range plainKeywords {
 		esc := url.QueryEscape(kw)
-		targets = append(targets,
-			rssTarget{
-				url:         fmt.Sprintf("https://www.disnakerja.com/?s=%s&feed=rss2", esc),
-				sourceLabel: "Portal Disnakerja",
-			},
-			rssTarget{
-				url:         fmt.Sprintf("https://www.lokerblog.com/feeds/posts/default?alt=rss&q=%s", esc),
-				sourceLabel: "Portal LokerBlog",
-			},
-		)
+		addTarget(fmt.Sprintf("https://www.disnakerja.com/?s=%s&feed=rss2", esc), "Portal Disnakerja")
+		addTarget(fmt.Sprintf("https://www.lokerblog.com/feeds/posts/default?alt=rss&q=%s", esc), "Portal LokerBlog")
 	}
 
 	return targets
