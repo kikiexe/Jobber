@@ -58,6 +58,7 @@ type Runner struct {
 	client          *httputil.Client
 	geminiSvc       JobAnalyzer
 	mailSvc         mailer.Mailer
+	emailVerifier   func(ctx context.Context, rawEmail string) (string, error)
 	store           *digest.Store
 	historyPath     string
 	geminiCallDelay time.Duration
@@ -97,11 +98,23 @@ func NewRunner(cfg *config.Config, client *httputil.Client, geminiSvc JobAnalyze
 		client:          client,
 		geminiSvc:       geminiSvc,
 		mailSvc:         mailSvc,
+		emailVerifier:   mailer.VerifyEmail,
 		store:           store,
 		historyPath:     historyPath,
 		geminiCallDelay: defaultGeminiCallDelay,
 		sourceDelay:     defaultSourceDelay,
 	}
+}
+
+func (r *Runner) verifyEmail(ctx context.Context, rawEmail string) (string, error) {
+	if r.emailVerifier != nil {
+		return r.emailVerifier(ctx, rawEmail)
+	}
+	cleaned, ok := mailer.SanitizeEmail(rawEmail)
+	if !ok || mailer.IsPlaceholderEmail(cleaned) {
+		return "", fmt.Errorf("%w: %q", mailer.ErrInvalidEmailSyntax, rawEmail)
+	}
+	return cleaned, nil
 }
 
 type AutoAppliedJob struct {
@@ -288,6 +301,21 @@ func (r *Runner) Run(ctx context.Context) (*ScanSummary, error) {
 				log.Printf("Skipping invalid/truncated email destination %q for post %s", discovered.Destination, post.ID)
 				continue
 			}
+			if len(imageBytes) == 0 && !isEmailPresentInText(targetEmail, post.Text) {
+				log.Printf("Skipping hallucinated email %q not present in text-only post %s", targetEmail, post.ID)
+				continue
+			}
+
+			verifiedEmail, verifyErr := r.verifyEmail(ctx, targetEmail)
+			if verifyErr != nil {
+				if mailer.IsPermanentEmailError(verifyErr) {
+					log.Printf("Skipping non-existent/undeliverable email %q for post %s: %v", targetEmail, post.ID, verifyErr)
+					continue
+				}
+				log.Printf("Temporary DNS verification error for %q (post %s): %v; queuing without auto-apply", targetEmail, post.ID, verifyErr)
+			} else {
+				targetEmail = verifiedEmail
+			}
 			discovered.Destination = targetEmail
 
 			_, hasDupContact := history.CheckDuplicate(histEntries, "", targetEmail, discovered.Position)
@@ -295,7 +323,7 @@ func (r *Runner) Run(ctx context.Context) (*ScanSummary, error) {
 				continue
 			}
 
-			if r.cfg.AutoApplyEmail && r.mailSvc != nil {
+			if verifyErr == nil && r.cfg.AutoApplyEmail && r.mailSvc != nil {
 				applied, err := r.tryAutoApplyEmail(ctx, post, discovered, imgHash, cvCache)
 				if err == nil {
 					summary.AutoApplied++
@@ -373,9 +401,21 @@ func (r *Runner) AutoApplyQueuedEmailJobs(ctx context.Context) (*AutoApplyBatchR
 		default:
 		}
 
-		targetEmail := job.Destination
-		if cleaned, ok := sanitizeEmailAddress(job.Destination); ok {
-			targetEmail = cleaned
+		targetEmail, verifyErr := r.verifyEmail(ctx, job.Destination)
+		if verifyErr != nil {
+			if mailer.IsPermanentEmailError(verifyErr) {
+				_ = r.store.RemoveJobByID(job.ID)
+				log.Printf("ApplyAll removed invalid/non-existent email job %s (%s) -> %s: %v", job.Position, job.Company, job.Destination, verifyErr)
+			} else {
+				log.Printf("ApplyAll deferred job %s (%s) -> %s due to temporary DNS error: %v", job.Position, job.Company, job.Destination, verifyErr)
+			}
+			result.Failed = append(result.Failed, AutoApplyFailure{
+				Company:  job.Company,
+				Position: job.Position,
+				Email:    job.Destination,
+				Reason:   verifyErr.Error(),
+			})
+			continue
 		}
 
 		_, hasDupContact := history.CheckDuplicate(histEntries, "", targetEmail, job.Position)
@@ -453,9 +493,9 @@ func (r *Runner) loadCVSummaries(cache *cvSummaryCache) (string, string, error) 
 }
 
 func (r *Runner) tryAutoApplyEmail(ctx context.Context, post RawPost, discovered *gemini.DiscoveredJob, imgHash string, cvCache *cvSummaryCache) (AutoAppliedJob, error) {
-	recipient, ok := sanitizeEmailAddress(discovered.Destination)
-	if !ok {
-		return AutoAppliedJob{}, fmt.Errorf("invalid email address: %q", discovered.Destination)
+	recipient, err := r.verifyEmail(ctx, discovered.Destination)
+	if err != nil {
+		return AutoAppliedJob{}, err
 	}
 
 	devSummary, fnbSummary, err := r.loadCVSummaries(cvCache)

@@ -327,7 +327,7 @@ func (s *Service) ExtractJobDetails(ctx context.Context, imageBytes []byte, mime
 			"category":    {Type: genai.TypeString, Enum: []string{"DEV", "FNB"}, Description: "Kategori pekerjaan. DEV untuk IT/software developer, FNB untuk barista/cafe/kitchen/food & beverage."},
 			"company":     {Type: genai.TypeString, Description: "Nama perusahaan"},
 			"position":    {Type: genai.TypeString, Description: "Posisi pekerjaan yang dilamar"},
-			"email":       {Type: genai.TypeString, Description: "Alamat email penerima lowongan"},
+			"email":       {Type: genai.TypeString, Description: "Alamat email penerima lowongan yang tertulis eksplisit di gambar (periksa ejaan setiap huruf domain dan TLD dengan sangat teliti, jangan mengarang jika tidak terbaca jelas)"},
 			"subject":     {Type: genai.TypeString, Description: "Subjek email lamaran yang profesional"},
 			"email_draft": {Type: genai.TypeString, Description: "Draft email lamaran / cover letter dalam bahasa Indonesia yang disesuaikan dengan deskripsi pekerjaan pada gambar lowongan dan CV pelamar."},
 		},
@@ -399,7 +399,7 @@ Aturan Ekstraksi:
       - Jika satu pengumuman membuka beberapa posisi sekaligus, ekstrak HANYA posisi yang lolos syarat A, B, DAN C pada field position. Jika tidak ada satu pun yang memenuhi ketiganya, set is_relevant = false.
 3. category: "DEV" atau "FNB".
 4. apply_type & destination:
-   - Set apply_type = "EMAIL" HANYA jika iklan secara eksplisit menampilkan alamat email nyata yang LENGKAP (memiliki @ dan domain lengkap dengan TLD). DILARANG KERAS mengarang email contoh/placeholder (seperti hrd@company.com, recruitment@company.com, example.com) dan DILARANG mengisi email yang terpotong tanda "..." atau tanpa TLD (seperti "recruitment", "EMAIL", "user@perusahaan").
+   - Set apply_type = "EMAIL" HANYA jika iklan secara eksplisit menampilkan alamat email nyata yang LENGKAP (memiliki @ dan domain lengkap dengan TLD). Periksa ejaan setiap huruf nama domain dan TLD (.com, .co.id, .id, dll) secara persis sesuai teks/gambar. DILARANG KERAS mengarang/menebak email dari nama perusahaan (seperti hrd@namaperusahaan.co.id), mengarang email placeholder (company.com, example.com), atau mengambil email yang terpotong tanda "..." atau tanpa TLD.
    - Jika ada email lengkap DAN link form/website, prioritaskan "EMAIL".
    - Jika tidak ada email yang lengkap dan valid namun mencantumkan URL pendaftaran (Google Form, link web, bit.ly, tautan karir, atau URL yang ada di teks/poster), set apply_type = "LINK" dan destination = URL pendaftaran tersebut. Jika form langsung di halaman sumber, gunakan Source URL.
    - Jika hanya menyertakan nomor WhatsApp atau tidak ada email/tautan yang jelas, set apply_type = "NONE" dan destination = "".

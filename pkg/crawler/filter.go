@@ -1,13 +1,13 @@
 package crawler
 
 import (
-	"net/mail"
 	"regexp"
 	"strings"
 	"time"
 
 	"jobber/pkg/digest"
 	"jobber/pkg/gemini"
+	"jobber/pkg/mailer"
 )
 
 const (
@@ -99,55 +99,32 @@ var (
 		"python", "fastapi", "golang", "solidity", "foundry", "web3", "blockchain",
 	}
 
-	// Known fake/placeholder domains occasionally hallucinated by LLMs
-	placeholderEmailDomains = map[string]struct{}{
-		"company.com":     {},
-		"example.com":     {},
-		"example.org":     {},
-		"example.net":     {},
-		"test.com":        {},
-		"domain.com":      {},
-		"email.com":       {},
-		"perusahaan.com":  {},
-		"placeholder.com": {},
-		"yoursite.com":    {},
-	}
-
-	whitespaceRegex = regexp.MustCompile(`\s+`)
+	whitespaceRegex    = regexp.MustCompile(`\s+`)
+	obfuscatedAtRegex  = regexp.MustCompile(`(?i)\s*[\[\(\{]\s*at\s*[\]\)\}]\s*`)
+	obfuscatedDotRegex = regexp.MustCompile(`(?i)\s*[\[\(\{]\s*dot\s*[\]\)\}]\s*`)
 )
 
 // sanitizeEmailAddress trims common wrapper characters/prefixes and validates RFC 5322 address syntax.
 func sanitizeEmailAddress(raw string) (string, bool) {
-	cleaned := strings.TrimSpace(raw)
-	if len(cleaned) >= 7 && strings.EqualFold(cleaned[:7], "mailto:") {
-		cleaned = strings.TrimSpace(cleaned[7:])
-	}
-	cleaned = strings.TrimRight(cleaned, ".,;)")
-
-	addr, err := mail.ParseAddress(cleaned)
-	if err != nil {
-		return "", false
-	}
-
-	email := strings.TrimSpace(addr.Address)
-	parts := strings.Split(email, "@")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", false
-	}
-	domain := parts[1]
-	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.ContainsAny(email, " \t\r\n") {
-		return "", false
-	}
-	return email, true
+	return mailer.SanitizeEmail(raw)
 }
 
 func isPlaceholderEmail(email string) bool {
-	parts := strings.Split(strings.ToLower(strings.TrimSpace(email)), "@")
-	if len(parts) != 2 {
+	return mailer.IsPlaceholderEmail(email)
+}
+
+func isEmailPresentInText(email, rawText string) bool {
+	lowerEmail := strings.ToLower(strings.TrimSpace(email))
+	lowerText := strings.ToLower(rawText)
+	if lowerEmail == "" || lowerText == "" {
 		return false
 	}
-	_, blocked := placeholderEmailDomains[parts[1]]
-	return blocked
+	if strings.Contains(lowerText, lowerEmail) {
+		return true
+	}
+	normalized := obfuscatedAtRegex.ReplaceAllString(lowerText, "@")
+	normalized = obfuscatedDotRegex.ReplaceAllString(normalized, ".")
+	return strings.Contains(normalized, lowerEmail)
 }
 
 func isTruncatedEmailInText(email, rawText string) bool {

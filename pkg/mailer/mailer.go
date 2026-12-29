@@ -2,6 +2,7 @@ package mailer
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"mime"
@@ -34,8 +35,17 @@ func NewSMTPMailer(host string, port int, username string, password string, send
 	}
 }
 
-// SendEmail sends a raw SMTP email with optional file attachments.
+// SendEmail verifies the recipient's email domain via DNS MX and sends a raw SMTP email with optional file attachments.
 func (m *SMTPMailer) SendEmail(to string, subject string, body string, attachmentPaths ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultVerifyTimeout)
+	defer cancel()
+
+	verifiedTo, err := VerifyEmail(ctx, to)
+	if err != nil {
+		return fmt.Errorf("verifikasi email penerima gagal (%s): %w", to, err)
+	}
+	to = verifiedTo
+
 	addr := fmt.Sprintf("%s:%d", m.Host, m.Port)
 	auth := smtp.PlainAuth("", m.Username, m.Password, m.Host)
 
@@ -110,8 +120,7 @@ func (m *SMTPMailer) SendEmail(to string, subject string, body string, attachmen
 		buf.WriteString(toCRLF(body))
 	}
 
-	err := smtp.SendMail(addr, auth, m.Username, []string{to}, buf.Bytes())
-	if err != nil {
+	if err := smtp.SendMail(addr, auth, m.Username, []string{to}, buf.Bytes()); err != nil {
 		return fmt.Errorf("failed to send smtp mail: %w", err)
 	}
 

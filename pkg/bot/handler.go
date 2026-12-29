@@ -162,7 +162,7 @@ func (h *Handler) handleMessage(ctx context.Context, msg *tgbotapi.Message) {
 
 	// Edit command
 	if strings.HasPrefix(text, "/edit ") || strings.HasPrefix(text, ".edit ") {
-		h.handleEditCommand(chatID, text)
+		h.handleEditCommand(ctx, chatID, text)
 		return
 	}
 
@@ -227,7 +227,7 @@ Daftar Perintah:
 	h.bot.Send(tgbotapi.NewMessage(chatID, "Kirimkan gambar/screenshot lowongan kerja atau ketik /scan untuk memindai loker otomatis."))
 }
 
-func (h *Handler) handleEditCommand(chatID int64, text string) {
+func (h *Handler) handleEditCommand(ctx context.Context, chatID int64, text string) {
 	parts := strings.SplitN(text, " ", 3)
 	if len(parts) < 3 {
 		h.bot.Send(tgbotapi.NewMessage(chatID, "Format salah. Gunakan: /edit <email/subject/body> <nilai_baru>"))
@@ -236,6 +236,15 @@ func (h *Handler) handleEditCommand(chatID int64, text string) {
 
 	field := strings.ToLower(parts[1])
 	value := parts[2]
+
+	var warnText []string
+	if field == "email" {
+		if verified, err := mailer.VerifyEmail(ctx, value); err != nil {
+			warnText = append(warnText, fmt.Sprintf("WARNING: Email '%s' gagal verifikasi DNS/MX (%v). Perbaiki dengan /edit email <email_valid> sebelum mengirim.", value, err))
+		} else {
+			value = verified
+		}
+	}
 
 	h.pendingMu.Lock()
 	pending, exists := h.pendingJobs[chatID]
@@ -261,7 +270,7 @@ func (h *Handler) handleEditCommand(chatID int64, text string) {
 	pCopy := *pending
 	h.pendingMu.Unlock()
 
-	h.sendDraftPreview(chatID, pCopy, nil, true)
+	h.sendDraftPreview(chatID, pCopy, warnText, true)
 }
 
 func (h *Handler) handleApplyCommand(ctx context.Context, chatID int64, text string) {
@@ -335,19 +344,25 @@ func (h *Handler) handleApplyCommand(ctx context.Context, chatID int64, text str
 
 	_, selectedCV, attachments := h.cfg.ResolveCVAssets(selectedJob.Category)
 
-	// Check history duplicate
+	// Check history duplicate and verify destination email DNS/MX
 	entries, _ := history.LoadHistory(h.historyPath)
 	var warnText []string
-	_, hasContact := history.CheckDuplicate(entries, "", selectedJob.Destination, selectedJob.Position)
+	targetEmail := selectedJob.Destination
+	if verified, err := mailer.VerifyEmail(ctx, targetEmail); err != nil {
+		warnText = append(warnText, fmt.Sprintf("WARNING: Email '%s' gagal verifikasi DNS/MX (%v). Perbaiki dengan /edit email <email_valid> sebelum mengirim.", targetEmail, err))
+	} else {
+		targetEmail = verified
+	}
+	_, hasContact := history.CheckDuplicate(entries, "", targetEmail, selectedJob.Position)
 	if hasContact {
-		warnText = append(warnText, fmt.Sprintf("WARNING: Anda terdeteksi sudah pernah melamar posisi '%s' ke email '%s' sebelumnya.", selectedJob.Position, selectedJob.Destination))
+		warnText = append(warnText, fmt.Sprintf("WARNING: Anda terdeteksi sudah pernah melamar posisi '%s' ke email '%s' sebelumnya.", selectedJob.Position, targetEmail))
 	}
 
 	pJob := PendingJob{
 		SourceJobID:      selectedJob.ID,
 		Company:          selectedJob.Company,
 		Position:         selectedJob.Position,
-		Email:            selectedJob.Destination,
+		Email:            targetEmail,
 		Subject:          draft.Subject,
 		EmailDraft:       draft.EmailDraft,
 		SelectedCVPath:   selectedCV,
@@ -411,15 +426,22 @@ func (h *Handler) handlePhotoSubmission(ctx context.Context, chatID int64, photo
 
 	_, selectedCV, attachments := h.cfg.ResolveCVAssets(details.Category)
 
-	_, hasContact := history.CheckDuplicate(entries, "", details.Email, details.Position)
+	targetEmail := details.Email
+	if verified, err := mailer.VerifyEmail(ctx, targetEmail); err != nil {
+		warnText = append(warnText, fmt.Sprintf("WARNING: Email '%s' gagal verifikasi DNS/MX (%v). Perbaiki dengan /edit email <email_valid> sebelum mengirim.", targetEmail, err))
+	} else {
+		targetEmail = verified
+	}
+
+	_, hasContact := history.CheckDuplicate(entries, "", targetEmail, details.Position)
 	if hasContact {
-		warnText = append(warnText, fmt.Sprintf("WARNING: Anda terdeteksi sudah pernah melamar posisi '%s' ke email '%s' sebelumnya.", details.Position, details.Email))
+		warnText = append(warnText, fmt.Sprintf("WARNING: Anda terdeteksi sudah pernah melamar posisi '%s' ke email '%s' sebelumnya.", details.Position, targetEmail))
 	}
 
 	pJob := PendingJob{
 		Company:          details.Company,
 		Position:         details.Position,
-		Email:            details.Email,
+		Email:            targetEmail,
 		Subject:          details.Subject,
 		EmailDraft:       details.EmailDraft,
 		SelectedCVPath:   selectedCV,

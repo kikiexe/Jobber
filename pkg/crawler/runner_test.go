@@ -12,6 +12,7 @@ import (
 	"jobber/pkg/digest"
 	"jobber/pkg/gemini"
 	"jobber/pkg/history"
+	"jobber/pkg/mailer"
 )
 
 type stubSource struct {
@@ -349,12 +350,166 @@ func TestRunnerAutoApplyQueuedEmailJobs(t *testing.T) {
 		t.Errorf("expected 1 failure for PT Typo, got %+v", res.Failed)
 	}
 
-	// Store should retain only the failed email job (j3) and the untouched link job (j4)
-	if remEmail := store.GetEmailJobs(); len(remEmail) != 1 || remEmail[0].ID != "j3" {
-		t.Errorf("expected only failed j3 left in email queue, got %+v", remEmail)
+	// Permanently invalid email job (j3) should be removed from queue; untouched link job (j4) must remain
+	if remEmail := store.GetEmailJobs(); len(remEmail) != 0 {
+		t.Errorf("expected permanently invalid j3 to be pruned from email queue, got %+v", remEmail)
 	}
 	if remManual := store.GetManualJobs(); len(remManual) != 1 || remManual[0].ID != "j4" {
 		t.Errorf("expected link job j4 untouched, got %+v", remManual)
+	}
+}
+
+func TestRunnerRejectsNonExistentDomainEmail(t *testing.T) {
+	postText := "Hiring Junior Frontend Developer React Next.js Jakarta kirim CV ke hrd@pinetop.co.id"
+	posts := []RawPost{
+		{ID: "tg:nxdomain", SourceName: "stub", Text: postText, PublishedAt: time.Now()},
+	}
+
+	analyzer := &stubAnalyzer{
+		discoveredByPost: map[string]*gemini.DiscoveredJob{
+			postText: {
+				IsJobAd:     true,
+				IsRelevant:  true,
+				Category:    "DEV",
+				ApplyType:   gemini.ApplyTypeEmail,
+				Company:     "PT Pinetop",
+				Position:    "Frontend Developer (React Next js)",
+				Destination: "hrd@pinetop.co.id",
+				Notes:       "React Next.js, Jakarta, Fresh Graduate",
+			},
+		},
+		draft: &gemini.ApplicationDraft{
+			Subject:    "Berkas Lamaran",
+			EmailDraft: "Halo",
+		},
+	}
+
+	mailSvc := &stubMailer{}
+	runner, store, _ := newTestRunnerSetup(t, true, posts, analyzer, mailSvc)
+	runner.emailVerifier = func(_ context.Context, rawEmail string) (string, error) {
+		return "", mailer.ErrEmailDomainNotFound
+	}
+
+	summary, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("runner.Run error: %v", err)
+	}
+	if summary.AutoApplied != 0 || len(mailSvc.sent) != 0 {
+		t.Fatalf("expected 0 sent emails for NXDOMAIN, got auto=%d sent=%d", summary.AutoApplied, len(mailSvc.sent))
+	}
+	if summary.NewJobsAdded != 0 || len(store.GetEmailJobs()) != 0 {
+		t.Fatalf("expected NXDOMAIN job not to be queued, got NewJobsAdded=%d queued=%d", summary.NewJobsAdded, len(store.GetEmailJobs()))
+	}
+	if analyzer.draftCalls != 0 {
+		t.Fatalf("expected 0 draft calls wasted on NXDOMAIN email, got %d", analyzer.draftCalls)
+	}
+}
+
+func TestRunnerRejectsHallucinatedEmailInTextOnlyPost(t *testing.T) {
+	postText := "Hiring Junior Frontend Developer React Next.js Jakarta di PT Pinetop Indonesia. Hubungi kami untuk melamar."
+	posts := []RawPost{
+		{ID: "tg:hallucinated", SourceName: "stub", Text: postText, PublishedAt: time.Now()},
+	}
+
+	analyzer := &stubAnalyzer{
+		discoveredByPost: map[string]*gemini.DiscoveredJob{
+			postText: {
+				IsJobAd:     true,
+				IsRelevant:  true,
+				Category:    "DEV",
+				ApplyType:   gemini.ApplyTypeEmail,
+				Company:     "PT Pinetop Indonesia",
+				Position:    "Frontend Developer",
+				Destination: "hrd@pinetop.co.id",
+				Notes:       "React Next.js, Jakarta",
+			},
+		},
+		draft: &gemini.ApplicationDraft{Subject: "Lamaran", EmailDraft: "Halo"},
+	}
+
+	mailSvc := &stubMailer{}
+	runner, store, _ := newTestRunnerSetup(t, true, posts, analyzer, mailSvc)
+
+	summary, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("runner.Run error: %v", err)
+	}
+	if summary.AutoApplied != 0 || summary.NewJobsAdded != 0 || len(mailSvc.sent) != 0 || len(store.GetEmailJobs()) != 0 {
+		t.Fatalf("expected hallucinated email in text-only post to be rejected, got summary=%+v", summary)
+	}
+}
+
+func TestRunnerAllowsObfuscatedEmailInTextOnlyPost(t *testing.T) {
+	postText := "Hiring Junior Frontend Developer React Jakarta kirim CV ke hrd [at] acme [dot] co [dot] id"
+	posts := []RawPost{
+		{ID: "tg:obfuscated", SourceName: "stub", Text: postText, PublishedAt: time.Now()},
+	}
+
+	analyzer := &stubAnalyzer{
+		discoveredByPost: map[string]*gemini.DiscoveredJob{
+			postText: {
+				IsJobAd:     true,
+				IsRelevant:  true,
+				Category:    "DEV",
+				ApplyType:   gemini.ApplyTypeEmail,
+				Company:     "PT Acme",
+				Position:    "Junior Frontend Developer",
+				Destination: "hrd@acme.co.id",
+				Notes:       "React, Jakarta",
+			},
+		},
+		draft: &gemini.ApplicationDraft{Subject: "Lamaran", EmailDraft: "Halo"},
+	}
+
+	mailSvc := &stubMailer{}
+	runner, _, _ := newTestRunnerSetup(t, true, posts, analyzer, mailSvc)
+
+	summary, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("runner.Run error: %v", err)
+	}
+	if summary.AutoApplied != 1 || len(mailSvc.sent) != 1 || mailSvc.sent[0].to != "hrd@acme.co.id" {
+		t.Fatalf("expected obfuscated email to pass text check and auto-apply, got summary=%+v sent=%+v", summary, mailSvc.sent)
+	}
+}
+
+func TestRunnerTempDNSErrorQueuesWithoutAutoApply(t *testing.T) {
+	postText := "Hiring Junior Backend Developer Golang Jakarta kirim CV ke hr@tempdns.co.id"
+	posts := []RawPost{
+		{ID: "tg:tempdns", SourceName: "stub", Text: postText, PublishedAt: time.Now()},
+	}
+
+	analyzer := &stubAnalyzer{
+		discoveredByPost: map[string]*gemini.DiscoveredJob{
+			postText: {
+				IsJobAd:     true,
+				IsRelevant:  true,
+				Category:    "DEV",
+				ApplyType:   gemini.ApplyTypeEmail,
+				Company:     "PT TempDNS",
+				Position:    "Junior Backend Developer",
+				Destination: "hr@tempdns.co.id",
+				Notes:       "Golang, Jakarta",
+			},
+		},
+		draft: &gemini.ApplicationDraft{Subject: "Lamaran", EmailDraft: "Halo"},
+	}
+
+	mailSvc := &stubMailer{}
+	runner, store, _ := newTestRunnerSetup(t, true, posts, analyzer, mailSvc)
+	runner.emailVerifier = func(_ context.Context, rawEmail string) (string, error) {
+		return "", mailer.ErrEmailVerificationTemp
+	}
+
+	summary, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("runner.Run error: %v", err)
+	}
+	if summary.AutoApplied != 0 || len(mailSvc.sent) != 0 {
+		t.Fatalf("expected no auto-apply on temporary DNS error, got auto=%d sent=%d", summary.AutoApplied, len(mailSvc.sent))
+	}
+	if summary.NewJobsAdded != 1 || len(store.GetEmailJobs()) != 1 {
+		t.Fatalf("expected job queued for later retry on temporary DNS error, got added=%d queued=%d", summary.NewJobsAdded, len(store.GetEmailJobs()))
 	}
 }
 
